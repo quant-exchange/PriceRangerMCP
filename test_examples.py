@@ -47,6 +47,32 @@ class ContractTests(unittest.TestCase):
         payload = {'freshness': {'state': 'stale'}}
         self.assertEqual(sweep._evidence_status(payload, ('freshness',)), ('STALE', []))
 
+    def test_band_lane_ladder_reads_research_fenced_diagnostics(self):
+        payload = {
+            'buy_ladder': [{'rung': 'stretch'}],
+            'sell_ladder': [{'rung': 'stretch'}],
+            'construction': {'lane': 'band'},
+            'range_skill_card': None,
+            'calibration_audit': None,
+            'walk_forward': None,
+            'tail_zone': None,
+            'research': {
+                'range_skill_card': {'verdict': 'clean'},
+                'calibration_audit': {'state': 'measured'},
+                'walk_forward': {'n': 168},
+                'tail_zone': {'p95': 1.2},
+            },
+        }
+        self.assertEqual(sweep._evidence_status(payload, sweep.PLAN['get_price_ladder']['evidence']), ('OK', []))
+        payload['research']['tail_zone'] = None
+        self.assertEqual(sweep._evidence_status(payload, sweep.PLAN['get_price_ladder']['evidence'])[0], 'THIN')
+
+    def test_not_routing_accepts_boolean_true_or_statement(self):
+        self.assertEqual(sweep._evidence_status({'not_routing': True}, ('not_routing',)), ('OK', []))
+        self.assertEqual(sweep._evidence_status({'not_routing': 'Not a routing surface.'}, ('not_routing',)), ('OK', []))
+        for bad in (False, '', '   ', None):
+            self.assertEqual(sweep._evidence_status({'not_routing': bad}, ('not_routing',))[0], 'THIN')
+
     def test_grader_scope_filters_routing_rows(self):
         rows = [{'asset': 'BTC'}, {'symbol': 'ETH'}, 'SPY', {'asset': 'UNKNOWN'}]
         self.assertEqual(grader._scoped_routing_rows(rows, ['ETH']), [{'symbol': 'ETH'}])
