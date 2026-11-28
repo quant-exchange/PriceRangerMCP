@@ -49,6 +49,31 @@ only an Authorization bearer header. Never send broker keys to this endpoint.
 The examples accept `PRICERANGER_TOKEN` as a legacy alias; when both are set,
 `PRICERANGER_MCP_TOKEN` wins. Rotate expired or lost tokens in Settings.
 
+## Starter Models & Sealed Forward Timer
+
+Run two leak-free walk-forward baseline models against PriceRanger's 90-day
+settled receipts (`/api/band-receipts`) and start a SHA-256-sealed forward
+clock using live +1h bands from MCP (`get_range_forecast`):
+
+```bash
+export PRICERANGER_TOKEN='your_personal_token'
+python -m pip install numpy xgboost
+
+# 1. Walk-forward boosted tree (XGBoost, or --backend sklearn)
+python starter_tree_model.py --assets BTC,ETH,SOL
+
+# 2. Walk-forward pure-NumPy neural network (no PyTorch or GPU required)
+python starter_neural_model.py --assets BTC,ETH,SOL
+
+# 3. Start the sealed hourly forward timer (seals >= 60s before bar close)
+python starter_forward_timer.py --model tree --assets BTC,ETH,SOL --watch
+```
+
+Any custom or LLM-written Python script that defines
+`predict_live(receipts_payload, live_anchor, live_band_lo, live_band_hi, target_time_utc)`
+can be passed via `--model ./my_model.py`. See `https://priceranger.ai/get-started`
+for the full interactive walkthrough.
+
 ## Optional Advanced Examples
 
 | File | Purpose | LLM required? |
@@ -56,7 +81,9 @@ The examples accept `PRICERANGER_TOKEN` as a legacy alias; when both are set,
 | `priceranger_mcp_quickstart.py` | Read one permitted research brief | No |
 | `priceranger_mcp_tool_eval.py` | Check the public catalog and evidence contracts | No |
 | `priceranger_mcp_eval.py` | Ask an LLM to assess current evidence and integration limits | Yes |
+| `priceranger_band_check.py` | Grade the 90% band against EWMA, GARCH(1,1) and a time-of-day EWMA | No |
 | `test_examples.py` | Synthetic regression tests; no network or provider calls | No |
+| `test_band_check.py` | Synthetic tests for the band check; no network | No |
 
 For the advanced examples and tests:
 
@@ -112,6 +139,45 @@ python priceranger_mcp_tool_eval.py --composition
 
 Those two documentation commands need no token. The catalog text is generated
 from the sweep's plan, so it stays aligned with the checks it actually performs.
+
+## Grade the 90% Band Yourself
+
+`priceranger_band_check.py` downloads 90 days of hourly receipts for the 90%
+product band on every published asset: the price each band was published on,
+the band, the EWMA yardstick published beside it, the settled close of the bar
+it forecast, and every traded bar. It rebuilds EWMA, GARCH(1,1) and a
+time-of-day EWMA from those closes, scores all four with the interval (Winkler)
+score at alpha 0.10, and writes one PNG (skill per asset and per US stock
+session) plus a CSV and a JSON. Every formula is in the file. It needs
+matplotlib and your personal token from
+[Settings](https://priceranger.ai/settings#api-token), the same token MCP uses;
+no LLM is needed. It needs Python 3.9 or newer and is tested on 3.9, 3.12 and
+3.14, PriceRanger's own runtime. The receipts contain licensed prices: evaluate
+them, do not redistribute them. The [API page](https://priceranger.ai/developers)
+shows the same script's output on our own receipts, refreshed after every band
+cycle.
+
+```bash
+python -m pip install "matplotlib>=3.5,<4" tzdata                     # tzdata matters on Windows only
+export PRICERANGER_API_TOKEN='your_personal_token'
+python priceranger_band_check.py                                      # writes priceranger_band_check.png
+python priceranger_band_check.py --save-dir receipts                  # keep the downloads
+python priceranger_band_check.py --from-dir receipts --end 2026-11-12 # re-grade offline, up to a date
+```
+
+On PowerShell, set the token with `$env:PRICERANGER_API_TOKEN = 'your_personal_token'`.
+`PRICERANGER_MCP_TOKEN` works too. Without a token, `--email you@example.com`
+signs in with your password (prompted, or `PRICERANGER_PASSWORD`) and any 2FA
+code. Credentials are never written to disk.
+
+- Positive skill means the band had the lower mean interval score. ▲ / ▼ mark
+  per-asset differences that survive Benjamini–Yekutieli correction at 5%
+  within each asset class.
+- Every baseline is centred on the published anchor and updated with it, so it
+  knows exactly what the band knew.
+- The time-of-day profile is pooled across the selected assets of a class and
+  built from earlier days only, so grading a subset with `--assets` changes it
+  slightly.
 
 ## Optional LLM Grader
 
@@ -187,9 +253,12 @@ faster does not create fresher research. Respect rate-limit and retry responses.
 ## Tests
 
 ```bash
-python -m unittest discover -s . -p test_examples.py -v
+python -m unittest discover -s . -p 'test_*.py' -v
 ```
 
 Tests use synthetic responses only. They cover null evidence, invalid types,
 asset scope, missing probe prices, stale/collecting/unavailable results, neutral
-grader wording, and refusal of unexpected/private tool catalogs.
+grader wording, and refusal of unexpected/private tool catalogs. The band-check
+tests rebuild each baseline with its textbook recursion, check that the
+time-of-day profile never sees the day it grades, and check the
+Benjamini–Yekutieli verdicts.
