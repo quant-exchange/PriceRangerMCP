@@ -19,3 +19,8 @@ langchain-anthropic~=1.7.0
 # Pinned to the 1.2 line: the example uses the prebuilt create_react_agent,
 # deprecated since langgraph 1.0 and liable to be dropped in 2.x.
 langgraph~=1.2.11
+
+# priceranger_band_check.py needs only matplotlib besides the standard library, plus the
+# time-zone database that Windows does not ship.
+matplotlib>=3.5,<4
+tzdata; sys_platform == "win32"
