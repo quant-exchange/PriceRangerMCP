@@ -49,15 +49,40 @@ only an Authorization bearer header. Never send broker keys to this endpoint.
 The examples accept `PRICERANGER_TOKEN` as a legacy alias; when both are set,
 `PRICERANGER_MCP_TOKEN` wins. Rotate expired or lost tokens in Settings.
 
-## Starter Models & Sealed Forward Timer
+## Files in This Repository
 
-Run two leak-free walk-forward baseline models against PriceRanger's 90-day
-settled receipts (`/api/band-receipts`) and start a SHA-256-sealed forward
-clock using live +1h bands from MCP (`get_range_forecast`):
+| File | Purpose | LLM required? |
+|---|---|---|
+| `priceranger_mcp_quickstart.py` | Read one permitted research brief | No |
+| `priceranger_mcp_tool_eval.py` | Check the public catalog and evidence contracts | No |
+| `priceranger_mcp_eval.py` | Ask an LLM to assess current evidence and integration limits | Yes |
+| `test_examples.py` | Synthetic regression tests; no network or provider calls | No |
+
+For the advanced examples and tests:
+
+```bash
+python -m pip install -r requirements.txt
+```
+
+The full install includes both optional LLM providers. Only the selected
+provider is imported when building the grader. The LangGraph prebuilt agent is
+pinned to its supported 1.2 line; its deprecation warning is not a service result.
+
+## Starter Models & Sealed Forward Timer (Site Downloads)
+
+To keep this MCP repository lightweight, the standalone starter models, sealed
+forward clock, and independent band grader are hosted directly at
+[priceranger.ai/get-started](https://priceranger.ai/get-started) and
+`https://priceranger.ai/downloads/` (same personal token):
 
 ```bash
 export PRICERANGER_TOKEN='your_personal_token'
 python -m pip install numpy xgboost
+
+# Download the standalone starter scripts from priceranger.ai
+curl -sLO https://priceranger.ai/downloads/starter_tree_model.py
+curl -sLO https://priceranger.ai/downloads/starter_neural_model.py
+curl -sLO https://priceranger.ai/downloads/starter_forward_timer.py
 
 # 1. Walk-forward boosted tree (XGBoost, or --backend sklearn)
 python starter_tree_model.py --assets BTC,ETH,SOL
@@ -71,29 +96,9 @@ python starter_forward_timer.py --model tree --assets BTC,ETH,SOL --watch
 
 Any custom or LLM-written Python script that defines
 `predict_live(receipts_payload, live_anchor, live_band_lo, live_band_hi, target_time_utc)`
-can be passed via `--model ./my_model.py`. See `https://priceranger.ai/get-started`
-for the full interactive walkthrough.
-
-## Optional Advanced Examples
-
-| File | Purpose | LLM required? |
-|---|---|---|
-| `priceranger_mcp_quickstart.py` | Read one permitted research brief | No |
-| `priceranger_mcp_tool_eval.py` | Check the public catalog and evidence contracts | No |
-| `priceranger_mcp_eval.py` | Ask an LLM to assess current evidence and integration limits | Yes |
-| `priceranger_band_check.py` | Grade the 90% band against EWMA, GARCH(1,1) and a time-of-day EWMA | No |
-| `test_examples.py` | Synthetic regression tests; no network or provider calls | No |
-| `test_band_check.py` | Synthetic tests for the band check; no network | No |
-
-For the advanced examples and tests:
-
-```bash
-python -m pip install -r requirements.txt
-```
-
-The full install includes both optional LLM providers. Only the selected
-provider is imported when building the grader. The LangGraph prebuilt agent is
-pinned to its supported 1.2 line; its deprecation warning is not a service result.
+can be passed via `--model ./my_model.py`. See
+[priceranger.ai/get-started](https://priceranger.ai/get-started) for the full
+interactive walkthrough and copy-paste LLM starter prompt.
 
 ## Deterministic Tool Sweep
 
@@ -140,16 +145,16 @@ python priceranger_mcp_tool_eval.py --composition
 Those two documentation commands need no token. The catalog text is generated
 from the sweep's plan, so it stays aligned with the checks it actually performs.
 
-## Grade the 90% Band Yourself
+## Grade the 90% Band Yourself (Site Download)
 
-`priceranger_band_check.py` downloads 90 days of hourly receipts for the 90%
-product band on every published asset: the price each band was published on,
-the band, the EWMA yardstick published beside it, the settled close of the bar
-it forecast, and every traded bar. It rebuilds EWMA, GARCH(1,1) and a
-time-of-day EWMA from those closes, scores all four with the interval (Winkler)
-score at alpha 0.10, and writes one PNG (skill per asset and per US stock
-session) plus a CSV and a JSON. Every formula is in the file. It needs
-matplotlib and your personal token from
+`priceranger_band_check.py` (hosted at `https://priceranger.ai/downloads/priceranger_band_check.py`)
+downloads 90 days of hourly receipts for the 90% product band on every published
+asset: the price each band was published on, the band, the EWMA yardstick
+published beside it, the settled close of the bar it forecast, and every traded
+bar. It rebuilds EWMA, GARCH(1,1) and a time-of-day EWMA from those closes,
+scores all four with the interval (Winkler) score at alpha 0.10, and writes one
+PNG (skill per asset and per US stock session) plus a CSV and a JSON. Every
+formula is in the file. It needs `matplotlib` and your personal token from
 [Settings](https://priceranger.ai/settings#api-token), the same token MCP uses;
 no LLM is needed. It needs Python 3.9 or newer and is tested on 3.9, 3.12 and
 3.14, PriceRanger's own runtime. The receipts contain licensed prices: evaluate
@@ -160,6 +165,7 @@ cycle.
 ```bash
 python -m pip install "matplotlib>=3.5,<4" tzdata                     # tzdata matters on Windows only
 export PRICERANGER_API_TOKEN='your_personal_token'
+curl -sLO https://priceranger.ai/downloads/priceranger_band_check.py
 python priceranger_band_check.py                                      # writes priceranger_band_check.png
 python priceranger_band_check.py --save-dir receipts                  # keep the downloads
 python priceranger_band_check.py --from-dir receipts --end 2026-11-12 # re-grade offline, up to a date
@@ -245,7 +251,7 @@ rules of that shell. Do not print tokens while troubleshooting.
 - Corrected range-edge accounting is stop-first; check execution reconciliation before treating a counterfactual estimate as execution-proven.
 - Missing, collecting, stale, and losing results remain part of the record.
 - Your software and broker connection are yours. These examples do not expose or operate our private desk.
-- Bring-your-own-model service remains future R&D; model uploads are not available yet.
+- Bring-your-own-model hosted uploads remain future R&D; use `starter_forward_timer.py` for local SHA-256-sealed forward grading today.
 
 Bearer authentication and paced requests remain in the advanced clients. Polling
 faster does not create fresher research. Respect rate-limit and retry responses.
@@ -257,8 +263,6 @@ python -m unittest discover -s . -p 'test_*.py' -v
 ```
 
 Tests use synthetic responses only. They cover null evidence, invalid types,
-asset scope, missing probe prices, stale/collecting/unavailable results, neutral
-grader wording, and refusal of unexpected/private tool catalogs. The band-check
-tests rebuild each baseline with its textbook recursion, check that the
-time-of-day profile never sees the day it grades, and check the
-Benjamini–Yekutieli verdicts.
+asset scope, missing probe prices, stale/collecting/unavailable results,
+band-lane research fencing, neutral grader wording, and refusal of
+unexpected/private tool catalogs.
