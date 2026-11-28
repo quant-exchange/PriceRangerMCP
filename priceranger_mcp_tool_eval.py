@@ -361,6 +361,10 @@ _DICT_EVIDENCE = {
     "fill_model", "recommended", "cost_model", "how_to_read", "fleet",
     "h1_band", "h4_band", "h1_direction", "h4_direction",
 }
+# On band-lane ladders (construction.lane == "band"), R&D model diagnostics are
+# intentionally fenced under payload["research"] so they are never merged into
+# the model-free band's own levels.
+_RESEARCH_FENCED = {"range_skill_card", "calibration_audit", "walk_forward", "tail_zone"}
 _LIST_EVIDENCE = {
     "allowed_assets", "pool", "allowed_to_you", "methodology", "safety_boundaries",
     "band_failed_tests", "briefs", "horizons", "alternatives", "signal_lanes", "next_calls",
@@ -383,9 +387,14 @@ def _evidence_status(payload: dict, required: tuple[str, ...]) -> tuple[str, lis
     coverage = payload.get("band_coverage")
     state = coverage.get("state") if isinstance(coverage, dict) else payload.get("coverage_state")
     collecting = state in _PENDING_STATES
+    construction = payload.get("construction")
+    band_lane = isinstance(construction, dict) and construction.get("lane") == "band"
+    research = payload.get("research") if isinstance(payload.get("research"), dict) else None
     issues = []
     for key in required:
         value = payload.get(key)
+        if key in _RESEARCH_FENCED and value is None and band_lane and research is not None:
+            value = research.get(key)
         if key not in payload:
             issues.append(key)
         elif key in _DICT_EVIDENCE and (not isinstance(value, dict) or not value):
@@ -404,8 +413,8 @@ def _evidence_status(payload: dict, required: tuple[str, ...]) -> tuple[str, lis
         elif key == "center_beats_baseline":
             if not (isinstance(value, bool) or value is None and collecting):
                 issues.append(f"{key}: expected a boolean or explicitly immature evidence")
-        elif key == "not_routing" and value is not True:
-            issues.append("not_routing: expected true")
+        elif key == "not_routing" and not (value is True or (isinstance(value, str) and value.strip())):
+            issues.append("not_routing: expected true or a nonempty non-routing statement")
         elif key == "count" and (isinstance(value, bool) or not isinstance(value, int) or value < 0):
             issues.append("count: expected a nonnegative integer")
         elif value is None:
