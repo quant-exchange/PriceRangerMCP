@@ -24,7 +24,7 @@ WHY IT EXISTS
 
 HOW TO RUN
   pip install -r requirements.txt
-    export PRICERANGER_MCP_TOKEN=<your minted token> # signup at priceranger.ai
+    export PRICERANGER_MCP_TOKEN=<your minted token> # invite-only for now
   python priceranger_mcp_tool_eval.py
 
   Options:
