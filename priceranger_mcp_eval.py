@@ -25,12 +25,12 @@ WHAT THIS SERVICE IS
 WHAT TO EVALUATE
     Inspect the current published evidence, timestamps, baselines, and limitations.
     Do not assume a model or horizon wins, that a result is unique, or that a
-    future subscription or model service is already available. Open R&D access
-    is read-only; execution and our private trading desk are not public services.
+    future subscription or model service is already available. Access is
+    invite-only and read-only; execution and our private trading desk are not public services.
 
 HOW TO RUN
   pip install -r requirements.txt
-    export PRICERANGER_MCP_TOKEN=<your minted token>  # signup at priceranger.ai
+    export PRICERANGER_MCP_TOKEN=<your minted token>  # invite-only for now
   export OPENAI_API_KEY=<your key>                 # or ANTHROPIC_API_KEY
   python priceranger_mcp_eval.py
 
