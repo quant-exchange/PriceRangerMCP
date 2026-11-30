@@ -1,9 +1,15 @@
 <img width="1944" height="432" alt="priceranger_logo" src="https://github.com/user-attachments/assets/f5123b8e-4315-43e6-96ee-4a7cabd08b54" />
 
+> [!WARNING]
+> **Access is invite-only for now.** The Open R&D period has ended. The code in this repository
+> stays public and current, but personal tokens for the PriceRanger MCP server and REST API are
+> issued by invitation only while we move to a paid subscription with a trial. We will update this
+> README when subscriptions open.
+
 # PriceRanger MCP Examples
 
-Python clients for the public, read-only [PriceRanger MCP](https://priceranger.ai/mcp).
-Access is free during Open Research & Development. These examples read published
+Python clients for the read-only [PriceRanger MCP](https://priceranger.ai/mcp).
+Access requires an invited account for now (see the note above). These examples read published
 ranges, forecast results, coverage, uncertainty, and warnings. They do not place
 trades, manage accounts, or expose our private trading desk.
 
