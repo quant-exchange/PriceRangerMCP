@@ -1,0 +1,87 @@
+# Work with me in Model Lab
+
+Open this folder in VS Code. No provider SDK, hosted agent, broker, or JavaScript build is required.
+From a terminal, run `python priceranger_lab.py serve --demo --open` for the **offline synthetic tour**.
+The demo actually runs both included models and the local grader. It does not read your token, call
+an API, or incorporate your real ledger. Stop it with Ctrl+C before starting the member workspace.
+
+## Paste into your coding assistant
+
+> Help me build a Python model for PriceRanger's 90% price range. Read this file first. Use only a
+> model I have reviewed, a permitted asset, and a development window I approve. Don't print any
+> credentials, feed raw receipts to a hosted LLM, open the holdout, or trade. Record your hypothesis
+> with the Lab `note` command. Run the reference model, implement one change in my local model,
+> then grade it on **the identical targets**. Show me the interval scores, coverage, miss direction,
+> and where the idea failed as well as where it helped. Distinguish development replay from live
+> forward results. If I approve the model, issue one new forward forecast. Don't start a watcher
+> or change the experiment after seeing its forward results without asking me.
+
+## Member workflow
+
+1. Use Python 3.10+ and set your member token **in the CLI environment**, not in a model, prompt,
+   task, command line, or browser. `PRICERANGER_TOKEN`, `PRICERANGER_API_TOKEN`, and
+   `PRICERANGER_MCP_TOKEN` are supported by the timer. `connect` really reads the REST asset
+   index and MCP `list_assets`; the UI reports the time of this check, not an always-on entitlement.
+2. Run `python priceranger_lab.py serve` (or **Tasks: Run Task → Model Lab: member workspace**).
+   Open the printed **private loopback URL** in a browser or VS Code's **Simple Browser: Show**.
+   In Remote SSH, forward that port **privately** to localhost. The server is read-only and
+   needs no member token; restart it to invalidate the private URL. Keep that URL private too.
+3. In a second terminal in the same folder run the commands below. Replace `YYYY-MM-DD` with
+   your **exclusive UTC development cutoff**. Preserve your organization's holdout. Use only data
+   licensed for the intended evaluation or training. The supplied quantile example fits on
+   synthetic returns, not on the member's market data.
+
+   ```sh
+   python priceranger_lab.py connect
+   python priceranger_lab.py note "Hypothesis: recent volatility alone misses regime changes."
+   python priceranger_lab.py eval --model lab_volatility.py --assets BTC,ETH --horizon 4 --end YYYY-MM-DD --points 96 --note "01: Recent volatility"
+   python priceranger_lab.py eval --model lab_quantile.py --assets BTC,ETH --horizon 4 --end YYYY-MM-DD --points 96 --note "02: Regime quantiles"
+   python priceranger_lab.py forward --model lab_quantile.py --assets BTC,ETH --horizon 4
+   ```
+
+4. `forward` checks accepted receipts for settlements and calls MCP `get_range_forecast` and the
+   shipped SHA-256 timer to issue once, before its deadline. No available band or a missed
+   cutoff means **no new seal**. Repeat later to settle, even if the market is closed, or add
+   `--watch --interval-minutes 15` to keep running locally. Stop with Ctrl+C. A checksum is a
+   local integrity check, **not an independent timestamp or a hosted submission**.
+   To settle a previous revision without executing the model or issuing more forecasts, run
+   `python priceranger_lab.py settle --track MODEL_ID --assets BTC,ETH --horizon 4`. Use the model
+   ID printed by `forward`, without the `_h4` directory suffix.
+
+## Model and file contract
+
+Use the same synchronous entry point as the starter timer:
+
+```python
+def predict_live(receipts_payload, live_anchor, live_band_lo, live_band_hi, target_time_utc):
+    # Replace the baseline with your candidate. Only use information available at issuance.
+    return {"lo": live_band_lo, "hi": live_band_hi, "backend": "my_baseline"}
+```
+
+Return positive finite bounds with `lo < live_anchor < hi`. Model scripts are ordinary **trusted
+local Python**, not sandboxed plugins. Do not fetch future data, read another model's outcomes, or
+send your code, token, or prices anywhere. Use an isolated environment for unfamiliar code.
+
+- **Replay:** for each traded test target the Lab calls the model with only earlier settled
+  receipt rows and bars **strictly before the anchor bar's start**, plus the price and band actually
+  published at that anchor. The current row's settled close is never a model input. The first
+  14 calendar days are warm-up; 4H targets are non-overlapping **per asset**. `--points` limits
+  the last eligible targets per asset (use a small number first for models that refit on every call).
+- **Score:** lower 90% Winkler interval score (% of the published anchor) is better.
+  `vs_band_pct = 100 × (1 − sum(candidate scores) / sum(published scores))`. Coverage is the
+  fraction of closes inside the interval. A historical PASS requires *both* positive skill and
+  88–92% coverage. EWMA is paired only where available. UTC buckets and published half-width
+  buckets are diagnostics, not independent trials. Neither skill nor coverage is a trading return.
+- **Local records:** `lab_runs/history.jsonl` receives one JSON object per completed attempt,
+  including the model entry-file SHA-256, cutoff, source, note, scores, per-asset time series,
+  breaches and diagnostics. `lab_runs/events.jsonl` records CLI milestones and optional `note`
+  events. Any editor can drive this contract. The Lab doesn't inspect or transmit IDE chats.
+- **Forward:** `forward_ledger/<model>-<entry-hash>[_h4]/{issues,settlements}/<ASSET>/`
+  is the original timer format. A changed entry file gets a new track. Changes to **imports,
+  weights or environment** aren't in that entry hash: version your whole model separately.
+  `serve --ledger-dir PATH` also watches pre-existing starter-timer ledgers without modifying them.
+  Each settlement must pass its own checksum and link to a verified issue. 4H score totals
+  exclude overlapping settled targets. Keep the runner going to build a prospective record.
+- Use the same `--runs-dir PATH` / `--ledger-dir PATH` in the CLI and server when overriding
+  defaults. These files contain private forecasts and licensed prices. Never commit or publish
+  them. Stop the browser and CLI before removing your local data.
