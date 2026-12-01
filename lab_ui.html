@@ -9,9 +9,10 @@ header{justify-content:space-between;margin-bottom:20px}h1,h2,h3,p{margin:0}h1{f
 .wordmark{display:block;max-width:100%;height:auto}.ember{color:var(--amber)}.blue{color:var(--cyan)}.mint{color:var(--mint)}.red{color:var(--red)}
 .kicker,small,code,.chip,label,.num{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}.kicker{color:var(--mint);letter-spacing:.1em;font-size:12px;font-weight:650}
 .muted,small{color:var(--muted)}small{font-size:12px}.chip{padding:5px 9px;border:1px solid var(--border);border-radius:8px;font-size:12px}
-.controls{background:#121c24;border:1px solid var(--border);border-radius:12px;padding:12px 16px;margin:14px 0}.controls label{color:var(--muted);font-size:12px}.controls select{margin-left:5px}
-select,button{background:#1b2733;color:var(--text);border:1px solid #43505c;border-radius:7px;padding:7px 10px;font:inherit}
-button,select{cursor:pointer}button:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+.controls{background:#121c24;border:1px solid var(--border);border-radius:12px;padding:12px 16px;margin:14px 0}.controls label{color:var(--muted);font-size:12px}.controls select,.controls input{margin-left:5px}
+select,button,input{background:#1b2733;color:var(--text);border:1px solid #43505c;border-radius:7px;padding:7px 10px;font:inherit}
+input[type=number]{width:82px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+button,select{cursor:pointer}button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
 section,aside{min-width:0;background:linear-gradient(145deg,#17212b,var(--panel));border:1px solid var(--border);border-radius:14px;padding:20px;margin-top:12px}
 .layout{display:grid;grid-template-columns:minmax(230px,1fr) minmax(0,3fr);gap:14px}.attempts{max-height:430px;overflow:auto}
 .attempt{display:block;width:100%;margin-bottom:8px;text-align:left;background:#10171e}.attempt[aria-pressed=true]{border-color:var(--mint)}.attempt strong,.attempt small{display:block;overflow-wrap:anywhere}
@@ -19,10 +20,15 @@ section,aside{min-width:0;background:linear-gradient(145deg,#17212b,var(--panel)
 .metric{background:#0d151e;border-radius:8px;padding:10px}.metric small,.metric b{display:block}.metric b{font-size:19px}
 svg.chart{width:100%;height:auto;max-height:310px;display:block;background:#0d151e;border-radius:8px}.chart text{fill:var(--muted);font:12px monospace}
 .legend{gap:16px;margin:8px 0;font-size:13px}.tablewrap{overflow-x:auto}table{border-collapse:collapse;font-size:13px;width:100%}td,th{text-align:left;padding:6px 8px;border-bottom:1px solid var(--border)}
-details{margin-top:12px}summary{cursor:pointer;color:var(--cyan)}.clock-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}.clock-grid>*{min-width:0}
+details{margin-top:12px}summary{cursor:pointer;color:var(--cyan)}.clock-grid,.planner-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}.clock-grid>*,.planner-grid>*{min-width:0}
+.rules{list-style:none;padding:0;margin:10px 0 0;display:grid;gap:8px}.rules li{background:#0d151e;border:1px solid var(--border);border-radius:8px;padding:9px 11px;font-size:13px}
+.rules .tag{display:inline-block;padding:2px 6px;border-radius:4px;font:600 11px ui-monospace,SFMono-Regular,Consolas,monospace;margin-right:7px;border:1px solid var(--border)}
+.rules .tag.cancel{color:var(--amber);border-color:rgba(255,189,98,.45)}.rules .tag.stop{color:var(--red);border-color:rgba(255,160,161,.45)}.rules .tag.keep{color:var(--mint);border-color:rgba(137,225,194,.45)}
+.verdict-banner{padding:10px 12px;border-radius:8px;background:#0d151e;border-left:3px solid var(--cyan);margin:10px 0;font-size:13px}
+.verdict-banner.good{border-left-color:var(--mint)}.verdict-banner.warn{border-left-color:var(--amber)}.verdict-banner.bad{border-left-color:var(--red)}
 .digest{word-break:break-all;color:var(--mint);display:block}.commands{overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--muted)}
 #errors:not(:empty){border-left:3px solid var(--red);padding:10px;color:var(--red);white-space:pre-line}footer{margin:18px 0;color:var(--muted);font-size:13px}#activity{margin-left:auto}
-@media(max-width:720px){main{padding:16px 10px}.layout,.clock-grid{grid-template-columns:1fr;gap:0}.attempts{max-height:180px}section,aside{padding:14px}.chart text{font-size:15px}#activity{margin:0}}
+@media(max-width:720px){main{padding:16px 10px}.layout,.clock-grid,.planner-grid{grid-template-columns:1fr;gap:12px}.attempts{max-height:180px}section,aside{padding:14px}.chart text{font-size:15px}#activity{margin:0}}
 </style></head>
 <body><main>
 <header><div><img class="wordmark" src="pricerangerai-wordmark.png" alt="PriceRangerAI" width="161" height="38">
@@ -42,6 +48,17 @@ details{margin-top:12px}summary{cursor:pointer;color:var(--cyan)}.clock-grid{dis
 <section><div class="kicker">04 / LOCAL SHA-256 FORWARD CLOCK</div><h2>Sealed before settlement</h2>
 <div class="controls"><label>Model track <select id="tracks"></select></label><label>Latest issues (end UTC) <select id="issues"></select></label></div>
 <div id="forward"></div></section>
+<section id="planner-section"><div class="kicker">05 / STRATEGY, STOP-OUT &amp; LIMIT-ORDER PLANNER</div><h2>ROI goal, survival math &amp; when to cancel exchange limit orders</h2>
+<p class="muted">Juxtaposed directly against your selected model&apos;s 90% range and replay receipts. Adjust your buy/sell ROI target, limit entry, stop-out rule, fees, and drawdown budget.</p>
+<div class="controls">
+<label>Side <select id="plan-side"><option value="long" selected>Buy → Sell (Long)</option><option value="short">Sell → Buy (Short)</option></select></label>
+<label>ROI goal (%) <input id="plan-roi" type="number" min="0.02" max="20" step="0.05" value="0.15"></label>
+<label>Entry <select id="plan-entry"><option value="0">Market at anchor (0%)</option><option value="0.35" selected>Passive limit · 35% to edge</option><option value="0.65">Deep limit · 65% to edge</option><option value="1">Band edge limit · 100%</option></select></label>
+<label>Stop-out <select id="plan-stop"><option value="band1" selected>Candidate band edge (1.0×)</option><option value="band125">Band edge + buffer (1.25×)</option><option value="rr2">Tight stop (2× ROI)</option><option value="rr3">Tight stop (3× ROI)</option></select></label>
+<label>RT cost (bps) <input id="plan-cost" type="number" min="0" max="100" step="1" value="2"></label>
+<label>Max DD budget (%) <input id="plan-dd" type="number" min="1" max="50" step="1" value="10"></label>
+</div>
+<div id="planner"></div></section>
 <details><summary>Run this from your editor</summary><pre class="commands">python priceranger_lab.py connect
 python priceranger_lab.py eval --model lab_quantile.py --assets BTC --horizon 4 --end YYYY-MM-DD --note "Regime quantiles"
 python priceranger_lab.py forward --model lab_quantile.py --assets BTC --horizon 4 --watch
@@ -57,6 +74,8 @@ const empty = e => e.replaceChildren();
 const pct = n => n==null?'—':`${n.toFixed(2)}%`;
 const skill = n => n==null?'—':(n>0?'+':'')+pct(n);
 const price = n => n==null?'—':Number(n).toLocaleString('en-US',{maximumSignificantDigits:7});
+const bps = n => n==null?'—':`${n>0?'+':''}${n.toFixed(1)} bps`;
+const clamp = (n, lo, hi, fb) => Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : fb;
 const opt = (el, value, text=value) => el.add(new Option(text,value));
 let state={runs:[],clocks:[],connection:{},errors:[]}, selected=null, follow=true, currentIssue=null, initialized=false;
 function metric(parent,label,text,cls=''){const e=make('div',null,'metric');e.append(make('small',label),make('b',text,cls));parent.append(e)}
@@ -89,7 +108,7 @@ function renderEval(asset,h){
  if(follow || !choices.some(r=>r.id===selected))selected=choices[0]?.id;
  for(const r of choices){const s=r.assets[asset].summary,b=make('button',null,'attempt');b.setAttribute('aria-pressed',String(r.id===selected));
    b.append(make('strong',r.note||r.model),make('small',`${r.model} · ${r.model_sha256.slice(0,9)}`),make('span',`${s.pass?'PASS':'MISS'} · ${skill(s.vs_band_pct)} · ${pct(s.coverage_pct)}`,s.pass?'mint':'red'));
-   b.onclick=()=>{selected=r.id;follow=r===choices[0];renderEval(asset,h)};list.append(b)}
+   b.onclick=()=>{selected=r.id;follow=r===choices[0];renderEval(asset,h);renderClock(asset,h);renderPlanner(asset,h)};list.append(b)}
  const r=choices.find(r=>r.id===selected);for(const id of ['metrics','plot','diagnostics','allassets'])empty($(id));
  $('comparison').textContent='';$('subtitle').textContent='';
  if(!r){$('title').textContent='No attempt on this asset and horizon yet';list.textContent='Run eval from a terminal or coding agent.';return}
@@ -123,6 +142,189 @@ function renderClock(asset,h){
  grid.append(left,plot);box.append(grid);chart(plot,[{published:[issue.anchor,issue.anchor],candidate:[issue.anchor,issue.anchor],close:issue.anchor},issue],true);tick();
  box.append(make('small','Local checksum and settlement link verified. The shaded cone illustrates the sealed bounds, not a predicted price path.'));
 }
+function plannerConfig(){
+ return {
+   side: $('plan-side').value==='short'?'short':'long',
+   roiPct: clamp(parseFloat($('plan-roi').value), 0.02, 20, 0.15),
+   entryFrac: clamp(parseFloat($('plan-entry').value), 0, 1, 0.35),
+   stopMode: $('plan-stop').value || 'band1',
+   costBps: clamp(parseFloat($('plan-cost').value), 0, 100, 2),
+   ddBudgetPct: clamp(parseFloat($('plan-dd').value), 1, 50, 10),
+ };
+}
+function planOrder(anchor, band, cfg){
+ const [lo, hi]=band, isLong=cfg.side==='long';
+ const defDist=Math.max(1e-9, isLong ? anchor - lo : hi - anchor);
+ const entry=isLong ? anchor - cfg.entryFrac*defDist : anchor + cfg.entryFrac*defDist;
+ const tp=entry*(1 + (isLong?1:-1)*cfg.roiPct/100);
+ let stop;
+ if(cfg.stopMode==='rr2'||cfg.stopMode==='rr3'){
+   const mult=cfg.stopMode==='rr2'?2:3;
+   stop=entry*(1 + (isLong?-1:1)*mult*cfg.roiPct/100);
+ } else {
+   const bandMult=(cfg.stopMode==='band125'||cfg.entryFrac>=0.99)?1.25:1.0;
+   stop=isLong ? Math.max(anchor*0.01, anchor - bandMult*defDist) : anchor + bandMult*defDist;
+ }
+ const stopPct=Math.max(1e-4, Math.abs(entry - stop)/entry*100);
+ const costPct=cfg.costBps/100;
+ const netWinPct=cfg.roiPct - costPct;
+ const netLossPct=stopPct + costPct;
+ const breakevenPct=netWinPct<=0 ? 100 : (netLossPct/(netWinPct + netLossPct))*100;
+ const rrRatio=stopPct/cfg.roiPct;
+ const riskPerTradePct=cfg.ddBudgetPct/5;
+ const maxPositionPct=Math.min(100, (riskPerTradePct/Math.max(netLossPct, 0.01))*100);
+ const stopsToBudget=Math.max(1, Math.floor(cfg.ddBudgetPct/Math.max(netLossPct, 0.01)));
+ const chasePct=Math.max(cfg.roiPct, 0.25);
+ const chaseCancel=anchor*(1 + (isLong?1:-1)*chasePct/100);
+ const repriceShift=0.15;
+ return {anchor,lo,hi,entry,tp,stop,stopPct,costPct,netWinPct,netLossPct,breakevenPct,rrRatio,riskPerTradePct,maxPositionPct,stopsToBudget,chaseCancel,chasePct,repriceShift,isLong};
+}
+function replayStrategy(series, key, cfg, horizon){
+ if(!series||!series.length)return null;
+ let filled=0, cancelled=0, wins=0, stopped=0, eq=0, peak=0, maxDd=0, worst=0;
+ const pnls=[], breakevens=[], stopPcts=[];
+ for(let i=0;i<series.length;i++){
+   const r=series[i], p=planOrder(r.anchor, r[key], cfg);
+   breakevens.push(p.breakevenPct); stopPcts.push(p.stopPct);
+   let rawRetPct=null;
+   if(cfg.entryFrac===0){
+     filled++;
+     rawRetPct=(p.isLong?1:-1)*(r.close - p.entry)/p.entry*100;
+   } else {
+     const reached=p.isLong ? r.close<=p.entry : r.close>=p.entry;
+     const breached=p.isLong ? r.close<=p.stop : r.close>=p.stop;
+     if(!reached){cancelled++; continue;}
+     if(breached){
+       filled++;
+       rawRetPct=-p.stopPct;
+     } else if(i+1<series.length){
+       const next=series[i+1];
+       filled++;
+       rawRetPct=(p.isLong?1:-1)*(next.close - p.entry)/p.entry*100;
+     } else {
+       cancelled++; continue;
+     }
+   }
+   if(rawRetPct<= -p.stopPct)stopped++;
+   const bounded=Math.max(-p.stopPct, Math.min(cfg.roiPct, rawRetPct));
+   const net=bounded - p.costPct;
+   pnls.push(net);
+   if(net>0)wins++;
+   if(net<worst)worst=net;
+   eq+=net; if(eq>peak)peak=eq; if(peak-eq>maxDd)maxDd=peak-eq;
+ }
+ const meanPct=pnls.length?pnls.reduce((a,b)=>a+b,0)/pnls.length:null;
+ const med=arr=>{if(!arr.length)return null;const s=[...arr].sort((a,b)=>a-b);return s[Math.floor(s.length/2)]};
+ const gp=pnls.filter(x=>x>0).reduce((a,b)=>a+b,0), gl=-pnls.filter(x=>x<0).reduce((a,b)=>a+b,0);
+ return {opportunities:series.length,filled,cancelled,winPct:filled?100*wins/filled:null,breakevenMed:med(breakevens),
+   stopMed:med(stopPcts),stopped,meanBps:meanPct==null?null:meanPct*100,totalPct:pnls.length?eq:null,maxDd,worst:pnls.length?worst:null,
+   pf:gl>0?gp/gl:(gp>0?Infinity:null),horizon};
+}
+function ladderChart(parent, plan, refLabel){
+ empty(parent);
+ const W=560,H=220,xL=20,xR=330,y0=24,y1=H-22;
+ const pts=[plan.tp,plan.anchor,plan.entry,plan.stop,plan.lo,plan.hi];
+ if(plan.entry!==plan.anchor)pts.push(plan.chaseCancel);
+ const lo=Math.min(...pts),hi=Math.max(...pts),pad=(hi-lo)*0.12||1;
+ const y=v=>y1-(y1-y0)*(v-(lo-pad))/((hi+pad)-(lo-pad));
+ const svg=svgNode('svg',{class:'chart',viewBox:`0 0 ${W} ${H}`,role:'img','aria-label':'Strategy price ladder showing take-profit, limit entry, model 90% band and stop-out'});
+ const add=(tag,attrs)=>{const n=svgNode(tag,attrs);svg.append(n);return n};
+ // 90% candidate range band shading
+ const yHi=y(plan.hi), yLo=y(plan.lo);
+ add('rect',{x:xL,y:Math.min(yHi,yLo),width:xR-xL,height:Math.max(2,Math.abs(yLo-yHi)),fill:'#68cfff',opacity:.13,stroke:'#68cfff','stroke-opacity':.45});
+ add('text',{x:xL+6,y:Math.min(yHi,yLo)+13}).textContent='MODEL 90% BAND';
+ const levels=[
+   {v:plan.tp,color:'#89e1c2',dash:'',label:`TP ${plan.isLong?'SELL':'BUY'} +${(Math.abs(plan.tp-plan.entry)/plan.entry*100).toFixed(2)}% · ${price(plan.tp)}`},
+   {v:plan.entry,color:'#68cfff',dash:'',label:`ENTRY ${plan.isLong?'BUY':'SELL'} · ${price(plan.entry)}`},
+   {v:plan.stop,color:'#ffa0a1',dash:'4 4',label:`STOP OUT -${plan.stopPct.toFixed(2)}% · ${price(plan.stop)}`},
+ ];
+ if(Math.abs(plan.entry-plan.anchor)>1e-9){
+   levels.push({v:plan.anchor,color:'#a9bac6',dash:'2 4',label:`ANCHOR · ${price(plan.anchor)}`});
+   levels.push({v:plan.chaseCancel,color:'#ffbd62',dash:'3 3',label:`CANCEL IF RUNS · ${price(plan.chaseCancel)}`});
+ }
+ levels.sort((a,b)=>y(a.v)-y(b.v));
+ let prevY=-99;
+ for(const lv of levels){
+   const ly=y(lv.v);
+   add('line',{x1:xL,x2:xR,y1:ly,y2:ly,stroke:lv.color,'stroke-width':2,...(lv.dash?{'stroke-dasharray':lv.dash}:{})});
+   const ty=Math.max(14, Math.min(H-8, ly < prevY+15 ? prevY+15 : ly+4));
+   prevY=ty;
+   const t=add('text',{x:xR+10,y:ty}); t.style.fill=lv.color; t.textContent=lv.label;
+ }
+ add('text',{x:xL,y:H-5}).textContent=refLabel;
+ parent.append(svg);
+}
+function renderPlanner(asset,h){
+ const box=$('planner'); empty(box);
+ const choices=state.runs.filter(r=>r.assets[asset]&&r.horizon===h).reverse();
+ const run=choices.find(r=>r.id===selected)||choices[0];
+ const liveRef=currentIssue&&currentIssue.anchor&&currentIssue.candidate?currentIssue:null;
+ const refBar=liveRef||(run?run.assets[asset].series.at(-1):null);
+ if(!refBar){box.textContent='Run an evaluation or forward seal on this asset and horizon to generate order levels and stop-out math.';return}
+ const cfg=plannerConfig();
+ const plan=planOrder(refBar.anchor, refBar.candidate, cfg);
+ const refLabel=liveRef?`LIVE SEALED ${asset} ${h}H · CLOSES ${liveRef.end} UTC`:`LATEST REPLAY BAR · ${asset} ${h}H · ${refBar.target} UTC`;
+ const candRep=run?replayStrategy(run.assets[asset].series,'candidate',cfg,h):null;
+ const pubRep=run?replayStrategy(run.assets[asset].series,'published',cfg,h):null;
+ const grid=make('div',null,'planner-grid'), left=make('div'), right=make('div');
+
+ // Left pane: visual ladder + explicit exchange limit-order cancel logic
+ left.append(make('h3',`${cfg.side==='long'?'Buy → Sell':'Sell → Buy'} order ladder & limit-cancel rules`));
+ const ladderBox=make('div'); ladderBox.style.margin='10px 0'; ladderChart(ladderBox, plan, refLabel); left.append(ladderBox);
+ const rules=make('ul',null,'rules');
+ const addRule=(kind,tagText,body)=>{const li=make('li'); li.append(make('span',tagText,`tag ${kind}`), document.createTextNode(body)); rules.append(li)};
+ const expiryText=liveRef?`5 min before ${liveRef.end} UTC close`:`5 min before the ${h}H bar closes`;
+ if(cfg.entryFrac>0){
+   addRule('cancel','CANCEL · CHASE',`If ${asset} trades ${plan.isLong?'above':'below'} ${price(plan.chaseCancel)} (${plan.isLong?'+':'-'}${plan.chasePct.toFixed(2)}% from anchor) before your ${price(plan.entry)} entry fills, cancel the resting limit — the move already ran without you.`);
+   addRule('cancel','CANCEL · EXPIRY',`Cancel any unfilled ${plan.isLong?'BUY':'SELL'} limit at ${price(plan.entry)} ${expiryText}. Do not carry a stale limit into the next ${h}H volatility regime.`);
+ } else {
+   addRule('keep','ENTRY · MARKET',`Immediate ${plan.isLong?'BUY':'SELL'} at anchor ${price(plan.entry)} with resting ${plan.isLong?'SELL':'BUY'} take-profit limit at ${price(plan.tp)} (+${cfg.roiPct.toFixed(2)}%).`);
+ }
+ addRule('stop','STOP-OUT · CANCEL TP',`If ${asset} breaches ${price(plan.stop)} (-${plan.stopPct.toFixed(2)}% from entry), cancel the resting TP at ${price(plan.tp)} and exit immediately — the model's 90% range thesis is broken.`);
+ addRule('cancel','REPLACE · NEW SEAL',`When the next ${h}H seal shifts candidate band edges by >${plan.repriceShift.toFixed(2)}%, cancel and replace open limits to the new calibrated range.`);
+ if(plan.netWinPct<=0){
+   addRule('stop','DO NOT PLACE',`Round-trip cost (${cfg.costBps} bps = ${plan.costPct.toFixed(2)}%) meets or exceeds your +${cfg.roiPct.toFixed(2)}% ROI goal. Raise ROI goal or reduce fees.`);
+ } else if(plan.rrRatio>5){
+   addRule('cancel','HIGH NEGATIVE SKEW',`Risk:Reward is ${plan.rrRatio.toFixed(1)}:1 (need ${pct(plan.breakevenPct)} wins just to break even). Consider a passive limit entry closer to the band edge or a tighter stop.`);
+ } else {
+   addRule('keep','SURVIVAL GATE',`Need >= ${pct(plan.breakevenPct)} win rate net of ${cfg.costBps} bps costs. Size <= ${pct(plan.maxPositionPct)} of equity per trade to survive 5 consecutive stops inside your ${cfg.ddBudgetPct}% DD budget.`);
+ }
+ left.append(rules);
+
+ // Right pane: stay-in-the-game KPIs + juxtaposed replay comparison
+ right.append(make('h3','Stay-in-the-game requirements vs model replay'));
+ const kpis=make('div',null,'metrics');
+ const winGap=(candRep&&candRep.winPct!=null&&candRep.breakevenMed!=null)?(candRep.winPct - candRep.breakevenMed):null;
+ metric(kpis,'BREAKEVEN WIN RATE',pct(plan.breakevenPct),plan.breakevenPct>80?'red':plan.breakevenPct>65?'ember':'mint');
+ metric(kpis,'RISK : REWARD',`${plan.rrRatio.toFixed(2)} : 1`,plan.rrRatio>4?'red':plan.rrRatio>2.5?'ember':'mint');
+ metric(kpis,'STOP DISTANCE',`-${plan.stopPct.toFixed(2)}%`,'red');
+ metric(kpis,'MAX SIZE (5-STOP RULE)',pct(plan.maxPositionPct),plan.maxPositionPct>=50?'mint':'ember');
+ right.append(kpis);
+
+ const banner=make('div',null,'verdict-banner '+(plan.netWinPct<=0?'bad':candRep&&candRep.meanBps!=null?(candRep.meanBps>0?'good':'bad'):'warn'));
+ if(plan.netWinPct<=0){
+   banner.textContent=`Unviable at ${cfg.costBps} bps cost: net win per trade is ${plan.netWinPct.toFixed(2)}%.`;
+ } else if(candRep&&candRep.filled>0){
+   const edge=candRep.meanBps>0;
+   banner.textContent=`Replay on ${candRep.filled}/${candRep.opportunities} filled bars (${candRep.cancelled} cancelled unfilled): ${pct(candRep.winPct)} win rate vs ${pct(candRep.breakevenMed)} median breakeven needed (${winGap>=0?'+':''}${winGap.toFixed(1)} pp) → ${bps(candRep.meanBps)}/trade, ${candRep.totalPct>=0?'+':''}${candRep.totalPct.toFixed(2)}% total, ${candRep.stopped} stop-outs (${edge?'POSITIVE REPLAY EXPECTANCY':'UNDERWATER IN REPLAY'}).`;
+ } else {
+   banner.textContent=`0 passive limit fills touched on close-to-close replay (${candRep?candRep.cancelled:0} bars stayed inside limit — cancelled unfilled). Try a closer entry offset (e.g. 35% or Market) to inspect fills.`;
+ }
+ right.append(banner);
+
+ if(candRep&&pubRep){
+   const tw=make('div',null,'tablewrap');
+   const fmtRow=(name,x)=>[name,`${x.filled}/${x.opportunities}`,String(x.cancelled),pct(x.winPct),pct(x.breakevenMed),String(x.stopped),bps(x.meanBps),x.maxDd!=null?`-${x.maxDd.toFixed(2)}%`:'—'];
+   table(tw,['Band source','Filled','Cancelled','Win %','Need %','Stops','Mean net','Max DD'],[
+     fmtRow(run.note||run.model, candRep),
+     fmtRow('Published 90% band', pubRep),
+   ]);
+   right.append(tw);
+ }
+ right.append(make('small',`Survival math: ${cfg.ddBudgetPct}% max drawdown budget ÷ 5 consecutive stops = ${plan.riskPerTradePct.toFixed(2)}% max account risk/trade (${plan.stopsToBudget} full stops at 100% size). Historical receipts store hourly closes (not intra-bar high/low wicks), so passive limit fills and stop/TP ordering are close-to-close proxies. Decision-support math only, not trading advice or automated execution.`));
+ grid.append(left, right);
+ box.append(grid);
+}
 function render(){
  const err=$('errors');err.textContent=state.error||state.errors?.join('\n')||'';if(state.error)return;
  $('mode').textContent=state.demo?'SYNTHETIC DEMO · OFFLINE':'PRIVATE LOCAL WORKSPACE';
@@ -134,10 +336,11 @@ function render(){
  if(!initialized&&latest){$('horizon').value=String(latest.horizon);initialized=true}
  const names=[...new Set([...known,...(state.connection.assets||[])])],el=$('asset');pick(el,names.map(s=>[s,s]),el.value||first);
  $('scope').textContent=`${state.runs.length} saved attempts · ${known.length} assets with local evidence`;
- const h=Number($('horizon').value);renderEval(el.value,h);renderClock(el.value,h);
+ const h=Number($('horizon').value);renderEval(el.value,h);renderClock(el.value,h);renderPlanner(el.value,h);
 }
 for(const id of ['asset','horizon'])$(id).onchange=()=>{follow=true;render()};
-for(const id of ['tracks','issues'])$(id).onchange=()=>renderClock($('asset').value,Number($('horizon').value));
+for(const id of ['tracks','issues'])$(id).onchange=()=>{const a=$('asset').value,h=Number($('horizon').value);renderClock(a,h);renderPlanner(a,h)};
+for(const id of ['plan-side','plan-roi','plan-entry','plan-stop','plan-cost','plan-dd']){const el=$(id);el.onchange=el.oninput=()=>renderPlanner($('asset').value,Number($('horizon').value));}
 let generation=0;async function refresh(){const g=++generation;try{const response=await fetch('state',{cache:'no-store'});if(!response.ok)throw Error(`HTTP ${response.status}`);
  const next=await response.json();if(g===generation){if(next.error){$('errors').textContent=next.error;$('stream').textContent='Read failed · last view stale';return}
  state=next;render();$('stream').textContent=state.errors.length?'Verification warnings':'Watching local files'}}catch(e){$('errors').textContent=`State unavailable: ${e.message}`}}
