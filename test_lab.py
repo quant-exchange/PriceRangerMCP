@@ -1,0 +1,103 @@
+import argparse
+import json
+import tempfile
+import unittest
+from copy import deepcopy
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest.mock import patch
+
+import priceranger_lab as lab
+import starter_forward_timer as timer
+
+
+class ModelLabTests(unittest.TestCase):
+    def test_model_only_sees_settled_prefix_and_scores_non_overlapping_traded_targets(self):
+        end = datetime(2025, 1, 18, tzinfo=timezone.utc)
+        p = lab.synthetic_payload(4)
+        p['rows'][300][9] = False
+        entered = []
+
+        class Probe:
+            @staticmethod
+            def predict_live(payload, anchor, lo, hi, target):
+                cutoff = target - 4 * lab.HOUR
+                assert all(timer.parse_utc(b[0]) < cutoff for b in payload['bars'])
+                assert all(timer.parse_utc(r[1]) < cutoff for r in payload['rows'])
+                assert 'generated_at_utc' not in payload
+                entered.append(target)
+                return {'lo': lo, 'hi': hi}
+
+        before = lab.evaluate(p, Probe, end, 1000, 7)
+        changed = deepcopy(p)
+        for r in changed['rows']:
+            if timer.parse_utc(r[1]) >= end:
+                r[8] *= 100
+        self.assertEqual(lab.evaluate(changed, Probe, end, 1000, 7), before)
+        times = [timer.parse_utc(r['target']) for r in before]
+        self.assertGreater(len(times), 24)
+        self.assertLess(max(times), end)
+        self.assertNotIn(timer.parse_utc(p['rows'][300][1]), times)
+        self.assertTrue(all(b - a >= 4 * lab.HOUR for a, b in zip(times, times[1:])))
+        self.assertTrue(all(row['model_is'] == row['band_is'] for row in before))
+        self.assertEqual(lab.summary(before)['vs_band_pct'], 0)
+        self.assertFalse(lab.summary(before)['pass'])
+
+    def test_missing_ewma_uses_only_paired_rows_and_bad_prediction_is_not_a_pass(self):
+        p = lab.synthetic_payload(1)
+        p['rows'][-1][6:8] = [None, None]
+        model, _ = lab.model_file(lab.HERE / 'lab_volatility.py')
+        end = datetime(2025, 2, 1, tzinfo=timezone.utc)
+        rows = lab.evaluate(p, model, end, 2, 1)
+        s = lab.summary(rows)
+        self.assertEqual(s['ewma_n'], 1)
+        self.assertAlmostEqual(s['vs_ewma_pct'], 100 * (1 - rows[0]['model_is'] / rows[0]['ewma_is']))
+        with patch.object(model, 'predict_live', return_value={'lo': float('nan'), 'hi': 999}):
+            with self.assertRaisesRegex(ValueError, 'finite'):
+                lab.evaluate(p, model, end, 1, 1)
+
+    def test_watch_detects_appends_and_checks_both_local_seals_and_their_link(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            args = argparse.Namespace(runs_dir=root / 'runs', ledger_dir=root / 'clock')
+            feed = lab.Feed(args.runs_dir, args.ledger_dir, True)
+            feed.refresh()
+            lab.seed_demo(args)
+            feed.refresh()
+            state = json.loads(feed.body)
+            self.assertEqual(len(state['runs']), 4)
+            self.assertEqual(state['errors'], [])
+            self.assertEqual([(c['graded'], c['settled']) for c in state['clocks']], [(1, 1), (1, 1)])
+            old_revision = feed.revision
+            lab.event(args, 'agent.note', 'Model saved')
+            feed.refresh()
+            self.assertGreater(feed.revision, old_revision)
+            self.assertEqual(json.loads(feed.body)['events'][-1]['message'], 'Model saved')
+            path = next(args.ledger_dir.glob('*/settlements/*/*.json'))
+            bad = timer.verify_sealed(path)
+            bad['issue_sha256'] = 'wrong parent'
+            path.write_text(json.dumps(timer.seal(bad)))
+            feed.refresh()
+            state = json.loads(feed.body)
+            self.assertIn('does not match issue', state['errors'][0])
+            self.assertEqual(sum(c['graded'] for c in state['clocks']), 1)
+            bad['sha256'] = 'wrong checksum'
+            path.write_text(json.dumps(bad))
+            feed.refresh()
+            self.assertIn('corrupted seal', json.loads(feed.body)['errors'][0])
+
+    def test_connection_status_requires_successful_reads_not_token_presence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args = argparse.Namespace(runs_dir=Path(tmp))
+            with patch.object(timer, 'resolve_token', return_value='fixture-secret'), \
+                    patch.object(lab, 'read_index', return_value=['BTC', 'ETH']), \
+                    patch.object(timer, '_mcp_call_stdlib', side_effect=ValueError('bad fixture-secret')):
+                self.assertEqual(lab.connect(args), 1)
+            saved = (args.runs_dir / 'connection.json').read_text()
+            self.assertNotIn('fixture-secret', saved)
+            self.assertTrue(json.loads(saved)['REST']['ok'])
+            self.assertFalse(json.loads(saved)['MCP']['ok'])
+
+
+if __name__ == '__main__':
+    unittest.main()

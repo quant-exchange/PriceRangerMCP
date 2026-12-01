@@ -15,6 +15,15 @@ Access requires an invited account for now (see the note above). These examples 
 ranges, forecast results, coverage, uncertainty, and warnings. They do not place
 trades, manage accounts, or expose our private trading desk.
 
+## Model Lab: build a range model in your editor
+
+Run `python priceranger_lab.py serve --demo --open` for a **synthetic, offline** walkthrough (Python
+3.10+, no pip or npm install). Switch to `python priceranger_lab.py serve` for your private
+workspace. The dashboard follows CLI events from any coding assistant: compare historical
+attempts on identical receipts, inspect misses, then watch **separately graded** local forward seals.
+Members use one token for REST and MCP; no token goes to the browser. See the [agent prompt,
+commands and file contract](LLM_PROMPT.md). In VS Code, open this folder and use **Tasks: Run Task → Model Lab**.
+
 ## Start Here: One Research Brief
 
 No LLM, provider API key, or broker account is needed.
@@ -78,8 +87,8 @@ pinned to its supported 1.2 line; its deprecation warning is not a service resul
 
 ## Starter Models & Sealed Forward Timer (Site Downloads)
 
-To keep this MCP repository lightweight, the standalone starter models, sealed
-forward clock, and independent band grader are hosted directly at
+The Lab includes the same standalone forward timer used by the starter kit. The starter
+models, forward timer, and independent band grader are also available directly at
 [priceranger.ai/get-started](https://priceranger.ai/get-started) and
 `https://priceranger.ai/downloads/` (same personal token):
 

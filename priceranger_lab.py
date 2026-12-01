@@ -1,0 +1,568 @@
+#!/usr/bin/env python3
+"""PriceRanger Model Lab: read-only local dashboard and provider-neutral model CLI."""
+from __future__ import annotations
+
+import argparse
+import bisect
+import hashlib
+import json
+import math
+import os
+import random
+import re
+import secrets
+import statistics
+import sys
+import tempfile
+import threading
+import time
+import types
+import urllib.error
+import urllib.request
+import uuid
+import webbrowser
+from collections import defaultdict
+from datetime import datetime, timedelta, timezone
+from functools import lru_cache
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import starter_forward_timer as timer
+
+HERE = Path(__file__).resolve().parent
+HOUR = timedelta(hours=1)
+SYMBOL = re.compile(r'[A-Z][A-Z0-9.-]{0,14}')
+
+
+def symbols(value):
+    items = list(dict.fromkeys(v.strip().upper() for v in value.split(',')))
+    if not all(SYMBOL.fullmatch(s) for s in items):
+        raise argparse.ArgumentTypeError('Expected comma-separated asset symbols (e.g. BTC,ETH)')
+    return items
+
+
+def model_file(path):
+    path = path.resolve(strict=True)
+    if path.suffix != '.py' or not re.fullmatch(r'[\w.-]+', path.stem):
+        raise ValueError('Use a trusted local .py model with a simple filename')
+    source = path.read_bytes()
+    module = types.ModuleType(path.stem)
+    module.__file__ = str(path)
+    sys.modules[path.stem] = module
+    sys.path.insert(0, str(path.parent))
+    # Compile precisely the bytes we hash, even for rapid, same-size editor saves.
+    exec(compile(source, str(path), 'exec'), module.__dict__)
+    if not callable(getattr(module, 'predict_live', None)):
+        raise ValueError(f'{path.name} must define predict_live(payload, anchor, lo, hi, target_utc)')
+    return module, hashlib.sha256(source).hexdigest()
+
+
+def private_dir(path):
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+
+def write_json(path, obj):
+    private_dir(path.parent)
+    with tempfile.NamedTemporaryFile('w', encoding='utf-8', dir=path.parent, delete=False) as f:
+        tmp = Path(f.name)
+        try:
+            json.dump(obj, f, allow_nan=False)
+            f.close()
+            tmp.replace(path)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
+def append_json(path, obj):
+    private_dir(path.parent)
+    data = (json.dumps(obj, separators=(',', ':'), allow_nan=False) + '\n').encode()
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600), 'ab') as f:
+        f.write(data)
+
+
+def event(args, kind, message, **metadata):
+    append_json(args.runs_dir / 'events.jsonl', {
+        'schema': 1, 'at': timer.utc_now().isoformat(), 'event': kind,
+        'message': message, **metadata})
+
+
+def read_index(token, horizon):
+    url = f'{timer.API_URL}/api/band-receipts?horizon={horizon}'
+    req = urllib.request.Request(url, headers={'Authorization': f'Bearer {token}', 'Accept': 'application/json'})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return [s['asset'] for s in json.load(resp)['assets']]
+
+
+def receipts(sym, horizon, token):
+    p = timer.fetch_receipts(sym, token, horizon=horizon)
+    if p.get('asset') != sym or p.get('horizon_hours') != horizon:
+        raise ValueError(f'Receipts for {sym} did not match the requested asset/horizon')
+    return p
+
+
+def connect(args):
+    token = timer.resolve_token()
+    state = {'checked_at': timer.utc_now().isoformat(), 'assets': []}
+    for name in ('REST', 'MCP'):
+        try:
+            if name == 'REST':
+                assets = read_index(token, 1)
+            else:
+                data = timer._mcp_call_stdlib(timer.MCP_URL, token, 'list_assets', {})
+                assets = data['allowed_to_you']
+            if not isinstance(assets, list) or not all(isinstance(s, str) and SYMBOL.fullmatch(s) for s in assets):
+                raise ValueError('Invalid asset catalog')
+            state[name] = {'ok': True, 'count': len(assets)}
+            state['assets'] = sorted(set(assets) if name == 'REST' else set(assets) & set(state['assets']))
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError) as err:
+            state[name] = {'ok': False, 'error': f'{type(err).__name__}: {str(err).replace(token, "[redacted]")}'}
+    write_json(args.runs_dir / 'connection.json', state)
+    event(args, 'connection.checked', 'Checked REST and MCP access.')
+    print(json.dumps({k: v for k, v in state.items() if k != 'assets'}))
+    return int(not all(state[k]['ok'] for k in ('REST', 'MCP')))
+
+
+def positive(value):
+    n = float(value)
+    if isinstance(value, bool) or not math.isfinite(n) or n <= 0:
+        raise ValueError('Expected a positive finite price')
+    return n
+
+
+def checked_predict(model, payload, anchor, lo, hi, target):
+    pred = model.predict_live(payload, anchor, lo, hi, target)
+    if not positive(pred['lo']) < anchor < positive(pred['hi']):
+        raise ValueError(f'{model.__name__}: candidate band must contain the anchor at {target}')
+    if 'multiplier' in pred:
+        positive(pred['multiplier'])
+    return pred
+
+
+def evaluate(payload, model, end, points, warmup_days):
+    """Replay the public predict_live contract with a fresh as-of payload per forecast."""
+    h, cols = payload['horizon_hours'], payload['columns']
+    ai, ti, traded = (cols.index(k) for k in ('anchor_bar_utc', 'target_bar_utc', 'target_bar_traded'))
+    rows = sorted((r for r in payload['rows'] if timer.parse_utc(r[ti]) < end), key=lambda r: r[ti])
+    bars = sorted((b for b in payload['bars'] if timer.parse_utc(b[0]) < end), key=lambda b: b[0])
+    row_times = [timer.parse_utc(r[ti]) for r in rows]
+    bar_times = [timer.parse_utc(b[0]) for b in bars]
+    if not rows or not bars:
+        raise ValueError(f'{payload["asset"]}: no settled history before the exclusive end date')
+    eligible = []
+    last_target = None
+    for r, target in zip(rows, row_times):
+        anchor = timer.parse_utc(r[ai])
+        if not r[traded] or anchor < row_times[0] + timedelta(days=warmup_days):
+            continue
+        if target <= anchor:
+            raise ValueError('Receipt target must be after its anchor')
+        if last_target is None or target - last_target >= h * HOUR:
+            eligible.append((r, anchor, target))
+            last_target = target
+    if not eligible:
+        raise ValueError(f'{payload["asset"]}: no traded test rows after warm-up')
+
+    series = []
+    for values, anchor_time, target in eligible[-points:]:
+        r = dict(zip(cols, values, strict=True))
+        anchor, lo, hi = (positive(r[k]) for k in ('anchor_close', 'band90_lo', 'band90_hi'))
+        if not lo < anchor < hi:
+            raise ValueError('Invalid published band')
+        # Timestamps label the START of a bar. Exclude the anchor's eventually
+        # revised close too: the issued anchor price is the separate argument.
+        n = bisect.bisect_left(row_times, anchor_time)
+        m = bisect.bisect_left(bar_times, anchor_time)
+        history = {k: payload[k] for k in ('asset', 'asset_class', 'horizon_hours')}
+        history.update(columns=list(cols), rows=[v.copy() for v in rows[:n]],
+                       bar_columns=['bar_utc', 'close'], bars=[list(b) for b in bars[:m]])
+        pred = checked_predict(model, history, anchor, lo, hi, target)
+        pl, ph = positive(pred['lo']), positive(pred['hi'])
+        y = positive(r['realized_close'])
+        elo, ehi = r['ewma90_lo'], r['ewma90_hi']
+        es = None
+        if (elo is None) != (ehi is None):
+            raise ValueError('Incomplete EWMA band')
+        if elo is not None:
+            elo, ehi = positive(elo), positive(ehi)
+            if elo >= ehi:
+                raise ValueError('Invalid EWMA band')
+            es = timer.interval_score(elo, ehi, y, anchor)
+        series.append({'target': r[cols[ti]], 'anchor': anchor, 'published': [lo, hi], 'candidate': [pl, ph],
+                       'close': y, 'miss': 'below' if y < pl else 'above' if y > ph else None,
+                       'model_is': timer.interval_score(pl, ph, y, anchor),
+                       'band_is': timer.interval_score(lo, hi, y, anchor), 'ewma_is': es,
+                       'fallback': str(pred.get('backend', '')).startswith('fallback')})
+    return series
+
+
+def summary(rows):
+    n = len(rows)
+    model = statistics.fmean(r['model_is'] for r in rows)
+    band = statistics.fmean(r['band_is'] for r in rows)
+    coverage = 100 * sum(not r['miss'] for r in rows) / n
+    ewma = [r for r in rows if r['ewma_is'] is not None]
+    return {'n': n, 'model_is': model, 'band_is': band, 'vs_band_pct': 100 * (1 - model / band),
+            'coverage_pct': coverage, 'band_coverage_pct': 100 * sum(
+                r['published'][0] <= r['close'] <= r['published'][1] for r in rows) / n,
+            'coverage_gate': 88 <= coverage <= 92, 'pass': model < band and 88 <= coverage <= 92,
+            'above': sum(r['miss'] == 'above' for r in rows), 'below': sum(r['miss'] == 'below' for r in rows),
+            'fallbacks': sum(r['fallback'] for r in rows), 'ewma_n': len(ewma),
+            'vs_ewma_pct': 100 * (1 - sum(r['model_is'] for r in ewma) / sum(r['ewma_is'] for r in ewma)) if ewma else None}
+
+
+def diagnostics(rows):
+    groups = defaultdict(list)
+    for r in rows:
+        hour = timer.parse_utc(r['target']).hour // 6 * 6
+        groups[f'{hour:02d}-{hour + 5:02d} UTC'].append(r)
+        width = 50 * (r['published'][1] - r['published'][0]) / r['anchor']
+        groups['Half-width ' + ('<0.5%' if width < .5 else '0.5-1.5%' if width < 1.5 else '>=1.5%')].append(r)
+    return {k: summary(v) for k, v in sorted(groups.items())}
+
+
+def save_run(args, model, digest, payloads, end, source):
+    by_asset = {}
+    for p in payloads:
+        rows = evaluate(p, model, end, args.points, args.warmup_days)
+        by_asset[p['asset']] = {'series': rows, 'summary': summary(rows), 'diagnostics': diagnostics(rows)}
+    all_rows = [r for a in by_asset.values() for r in a['series']]
+    run = {'schema': 1, 'id': uuid.uuid4().hex, 'at': timer.utc_now().isoformat(),
+           'source': source, 'model': model.__name__, 'model_sha256': digest, 'note': args.note,
+           'horizon': args.horizon, 'end_exclusive': end.isoformat(), 'warmup_days': args.warmup_days,
+           'points_per_asset': args.points, 'summary': summary(all_rows), 'assets': by_asset}
+    # A CLI publishes one complete JSONL event only after all assets were evaluated.
+    append_json(args.runs_dir / 'history.jsonl', run)
+    event(args, 'eval.completed', f'{model.__name__}: {len(all_rows)} paired targets graded.', run_id=run['id'])
+    return run
+
+
+def eval_live(args):
+    model, digest = model_file(args.model)
+    token = timer.resolve_token()
+    end = datetime.fromisoformat(args.end).replace(tzinfo=timezone.utc)
+    event(args, 'eval.started', f'Replaying {model.__name__} · {args.horizon}H · {", ".join(args.assets)}.',
+          model_sha256=digest)
+    payloads = [receipts(s, args.horizon, token) for s in args.assets]
+    run = save_run(args, model, digest, payloads, end, 'REST development replay')
+    print(json.dumps({k: v for k, v in run.items() if k != 'assets'} | {
+        'by_asset': {k: {s: v[s] for s in ('summary', 'diagnostics')} for k, v in run['assets'].items()}
+    }, allow_nan=False))
+
+
+def forward_tick(args, model, key, digest, token):
+    checked = types.SimpleNamespace(predict_live=lambda *inputs: checked_predict(model, *inputs))
+    for sym in args.assets:
+        p = receipts(sym, args.horizon, token)
+        settled = timer.settle_ledger(args.ledger_dir, key, sym, p, horizon=args.horizon)
+        live = timer.fetch_live_horizon_mcp(sym, token, args.horizon)
+        status = 'no_live_band'
+        if live:
+            # Match historical inputs: never pass an unfinished/revised anchor or a later target.
+            stamp = (live['target_utc'] - args.horizon * HOUR).strftime(timer.FMT)
+            ti = p['columns'].index('target_bar_utc')
+            p = {k: p[k] for k in ('asset', 'asset_class', 'columns', 'horizon_hours', 'bar_columns')} | {
+                'rows': [r for r in p['rows'] if r[ti] < stamp], 'bars': [b for b in p['bars'] if b[0] < stamp]}
+            status, _ = timer.issue_sealed_forecast(args.ledger_dir, key, checked, sym, p, live, horizon=args.horizon)
+        print(json.dumps({'model': key, 'sha256': digest, 'asset': sym, 'horizon': args.horizon,
+                          'issue': status, 'new_settlements': settled}), flush=True)
+        event(args, 'forward.tick', f'{sym} {args.horizon}H: {status}; {settled} newly settled.',
+              model=key, asset=sym, horizon=args.horizon)
+
+
+def forward(args):
+    model, digest = model_file(args.model)
+    key = f'{model.__name__}-{digest[:12]}'
+    token = timer.resolve_token()
+    private_dir(args.ledger_dir)
+    while True:
+        forward_tick(args, model, key, digest, token)
+        if not args.watch:
+            break
+        time.sleep(60 * args.interval_minutes)
+
+
+def settle(args):
+    token = timer.resolve_token()
+    namespace = timer.ledger_key(args.track, args.horizon)
+    for sym in args.assets:
+        if not (args.ledger_dir / namespace / 'issues' / sym).is_dir():
+            raise ValueError(f'No issue directory for {namespace}/{sym}')
+        p = receipts(sym, args.horizon, token)
+        count = timer.settle_ledger(args.ledger_dir, args.track, sym, p, horizon=args.horizon)
+        event(args, 'forward.settled', f'{sym} {args.horizon}H: {count} newly settled.', model=namespace)
+        print(json.dumps({'model': namespace, 'asset': sym, 'new_settlements': count}))
+
+
+@lru_cache(maxsize=16384)
+def verified(path, stamp, size):
+    return timer.verify_sealed(path)
+
+
+def inventory(runs, ledger):
+    paths = [runs / 'history.jsonl', runs / 'connection.json', runs / 'events.jsonl']
+    for kind in ('issues', 'settlements'):
+        paths.extend(sorted(ledger.glob(f'*/{kind}/*/*.json')))
+    return tuple((p, st.st_mtime_ns, st.st_size) for p in paths if p.is_file() for st in (p.stat(),))
+
+
+def snapshot(runs, ledger, files, demo=False):
+    state = {'demo': demo, 'runs': [], 'connection': {}, 'events': [], 'clocks': [], 'errors': []}
+    issues, settled = {}, {}
+    for path, stamp, size in files:
+        try:
+            if path in (runs / 'history.jsonl', runs / 'events.jsonl'):
+                with path.open(encoding='utf-8') as f:
+                    for number, line in enumerate(f, 1):
+                        try:
+                            run = json.loads(line)
+                            if run['schema'] != 1:
+                                raise ValueError('unknown schema')
+                            if path.name == 'events.jsonl':
+                                state['events'].append(run)
+                            else:
+                                state['runs'].append(run)
+                        except (ValueError, KeyError, TypeError) as err:
+                            state['errors'].append(f'{path.name} line {number}: {err}')
+            elif path == runs / 'connection.json':
+                state['connection'] = json.loads(path.read_text(encoding='utf-8'))
+            else:
+                namespace, kind, asset, name = path.relative_to(ledger).parts
+                obj = verified(path, stamp, size)
+                if obj['asset'] != asset or timer.parse_utc(obj['target_time_utc']).strftime('%Y%m%dT%H.json') != name:
+                    raise ValueError('receipt identity mismatch')
+                if kind == 'issues':
+                    h = obj.get('horizon_hours', 1)
+                    if timer.ledger_key(obj['model'], h) != namespace:
+                        raise ValueError('ledger namespace mismatch')
+                (issues if kind == 'issues' else settled)[namespace, asset, name] = obj
+        except (OSError, KeyError, ValueError, TypeError) as err:
+            state['errors'].append(f'{path.name}: {err}')
+    state['events'] = state['events'][-20:]
+    for key in settled.keys() - issues.keys():
+        state['errors'].append(f'{"/".join(key)}: settlement without a verified issue')
+    grouped = defaultdict(list)
+    for key, issue in issues.items():
+        s = settled.get(key)
+        if s and (s.get('issue_sha256') != issue['sha256'] or s.get('model') != issue['model']):
+            state['errors'].append(f'{"/".join(key)}: settlement does not match issue')
+            s = None
+        grouped[key[:2]].append((issue, s))
+    for (namespace, asset), pairs in sorted(grouped.items()):
+        pairs.sort(key=lambda pair: pair[0]['target_time_utc'])
+        recent, last, graded = [], None, []
+        for issue, s in pairs:
+            h = issue.get('horizon_hours', 1)
+            target = timer.parse_utc(issue['target_time_utc'])
+            if s and (last is None or target >= last + h * HOUR):
+                graded.append(s)
+                last = target
+        b = sum(s['band_score'] for s in graded)
+        for issue, s in pairs[-8:][::-1]:
+            recent.append({'hash': issue['sha256'], 'issued': issue['issued_at_utc'], 'end': issue['target_end_utc'],
+                           'anchor': issue['anchor'], 'published': issue['published_band'], 'candidate': issue['candidate_band'],
+                           'close': s['realized_close'] if s else None, 'backend': issue.get('backend')})
+        state['clocks'].append({'model': namespace, 'asset': asset, 'horizon': h, 'sealed': len(pairs),
+                                'settled': sum(s is not None for _, s in pairs), 'graded': len(graded),
+                                'vs_band_pct': 100 * (1 - sum(s['model_score'] for s in graded) / b) if b else None,
+                                'coverage_pct': 100 * statistics.fmean(s['model_covered'] for s in graded) if graded else None,
+                                'recent': recent})
+    return state
+
+
+class Feed:
+    def __init__(self, runs, ledger, demo):
+        self.runs, self.ledger, self.demo = runs, ledger, demo
+        self.revision, self.files, self.body = 0, None, b''
+        self.changed = threading.Condition()
+
+    def refresh(self):
+        files = inventory(self.runs, self.ledger)
+        if files != self.files:
+            body = json.dumps(snapshot(self.runs, self.ledger, files, self.demo), allow_nan=False).encode()
+            with self.changed:
+                self.body, self.files = body, files
+                self.revision += 1
+                self.changed.notify_all()
+
+
+def serve(args, demo=False):
+    feed = Feed(args.runs_dir, args.ledger_dir, demo)
+    feed.refresh()
+    key = secrets.token_urlsafe(24)
+    base = f'/{key}/'
+    html = (HERE / 'lab_ui.html').read_bytes()
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_request(self, *args):
+            pass  # The private, per-launch URL must not go into access logs.
+
+        def headers_for(self, mime, size=None):
+            self.send_response(200)
+            self.send_header('Content-Type', mime)
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('Referrer-Policy', 'no-referrer')
+            self.send_header('X-Content-Type-Options', 'nosniff')
+            self.send_header('Content-Security-Policy', "default-src 'none'; script-src 'unsafe-inline'; "
+                             "style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'")
+            if size is not None:
+                self.send_header('Content-Length', str(size))
+            self.end_headers()
+
+        def do_GET(self):
+            if self.headers.get('Host', '').split(':')[0] not in ('127.0.0.1', 'localhost'):
+                return self.send_error(403)
+            if self.path not in (base, base + 'state', base + 'events'):
+                return self.send_error(404, 'Open the private loopback URL printed by the Lab CLI')
+            if self.path == base + 'events':
+                self.headers_for('text/event-stream')
+                revision = -1
+                try:
+                    while True:
+                        with feed.changed:
+                            feed.changed.wait_for(lambda: feed.revision != revision, timeout=12)
+                            current = feed.revision
+                        packet = ': heartbeat\n\n' if current == revision else f'data: {current}\n\n'
+                        self.wfile.write(packet.encode())
+                        self.wfile.flush()
+                        revision = current
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                    return
+            body = html if self.path == base else feed.body
+            self.headers_for('text/html; charset=utf-8' if self.path == base else 'application/json', len(body))
+            self.wfile.write(body)
+
+    stop = threading.Event()
+
+    def watch():
+        while not stop.wait(2):
+            try:
+                feed.refresh()
+            except (OSError, ValueError, TypeError, KeyError) as err:
+                # Fail visibly instead of displaying stale evidence as if verification succeeded.
+                with feed.changed:
+                    feed.body = json.dumps({'error': f'Unable to read Lab files: {err}'}).encode()
+                    feed.files = None
+                    feed.revision += 1
+                    feed.changed.notify_all()
+
+    with ThreadingHTTPServer(('127.0.0.1', args.port), Handler) as server:
+        url = f'http://127.0.0.1:{server.server_port}{base}'
+        print(f'PriceRanger Model Lab ready: {url}', flush=True)
+        threading.Thread(target=watch, daemon=True).start()
+        if args.open:
+            webbrowser.open(url)
+        try:
+            server.serve_forever()
+        finally:
+            stop.set()
+
+
+def synthetic_payload(h, count=550):
+    rng = random.Random(165)
+    start = datetime(2025, 1, 1, tzinfo=timezone.utc)
+    bars, rows = [], []
+    price = 100.
+    for i in range(count):
+        price *= math.exp(rng.gauss(0, .003 if i % 96 < 64 else .01))
+        bars.append([(start + i * HOUR).strftime(timer.FMT), price])
+        if i >= h:
+            a, p = bars[-h - 1]
+            w = .010 * math.sqrt(h)
+            rows.append([a, bars[-1][0], p, p, p * math.exp(-w), p * math.exp(w),
+                         p * math.exp(-w * .9), p * math.exp(w * .9), price, True, 'synthetic'])
+    return {'asset': 'SIM', 'asset_class': 'synthetic', 'horizon_hours': h,
+            'columns': ['anchor_bar_utc', 'target_bar_utc', 'anchor_close', 'anchor_close_settled',
+                        'band90_lo', 'band90_hi', 'ewma90_lo', 'ewma90_hi', 'realized_close',
+                        'target_bar_traded', 'band_method'], 'bar_columns': ['bar_utc', 'close'],
+            'bars': bars, 'rows': rows}
+
+
+def seed_demo(args):
+    end = datetime(2025, 2, 1, tzinfo=timezone.utc)
+    for h in (1, 4):
+        p = synthetic_payload(h)
+        for filename, note in [('lab_volatility.py', 'Recent volatility'), ('lab_quantile.py', 'Regime quantiles')]:
+            model, digest = model_file(HERE / filename)
+            options = argparse.Namespace(horizon=h, warmup_days=7, points=60, note=note, runs_dir=args.runs_dir)
+            save_run(options, model, digest, [p], end, 'Synthetic replay')
+        # A simulated issue, then its actual synthetic settlement through the same timer as live.
+        a, t, price, _, low, high, *_ = p['rows'][-1]
+        past = dict(p, bars=[bar for bar in p['bars'] if bar[0] < a], rows=[r for r in p['rows'] if r[1] < a])
+        name = f'{model.__name__}-{digest[:12]}'
+        timer.issue_sealed_forecast(args.ledger_dir, name, model, 'SIM', past,
+                                    {'target_utc': timer.parse_utc(t), 'anchor': price, 'band_lo': low, 'band_hi': high},
+                                    now_utc=timer.parse_utc(a) + HOUR, horizon=h)
+        timer.settle_ledger(args.ledger_dir, name, 'SIM', p, now_utc=end, horizon=h)
+
+
+def main(argv=None):
+    cli = argparse.ArgumentParser(description=__doc__)
+    commands = cli.add_subparsers(dest='command', required=True)
+    for name in ('serve', 'connect', 'eval', 'forward', 'settle', 'note'):
+        p = commands.add_parser(name)
+        p.add_argument('--runs-dir', type=Path, default=Path('lab_runs'))
+        if name in ('serve', 'forward', 'settle'):
+            p.add_argument('--ledger-dir', type=Path, default=Path('forward_ledger'))
+        if name == 'serve':
+            p.add_argument('--port', type=int, default=8765)
+            p.add_argument('--demo', action='store_true', help='Offline synthetic workspace (ignores both directory flags)')
+            p.add_argument('--open', action='store_true', help='Open the local browser')
+        if name in ('eval', 'forward'):
+            p.add_argument('--model', type=Path, required=True)
+        if name in ('eval', 'forward', 'settle'):
+            p.add_argument('--assets', type=symbols, default=['BTC'])
+            p.add_argument('--horizon', type=int, choices=(1, 4), default=4)
+        if name == 'eval':
+            p.add_argument('--end', required=True, help='Exclusive UTC target date, YYYY-MM-DD')
+            p.add_argument('--points', type=int, default=48, help='Most recent non-overlapping targets per asset')
+            p.add_argument('--warmup-days', type=int, default=14)
+            p.add_argument('--note', default='')
+        if name == 'forward':
+            p.add_argument('--watch', action='store_true', help='Repeat with this frozen entry file until stopped')
+            p.add_argument('--interval-minutes', type=int, default=15)
+        if name == 'note':
+            p.add_argument('message', help='Add a non-sensitive editor/agent milestone to the activity feed')
+        if name == 'settle':
+            p.add_argument('--track', required=True, help='Model ID from forward output, without the _h4 suffix')
+    args = cli.parse_args(argv)
+    def tracked(command):
+        complete = False
+        try:
+            command(args)
+            complete = True
+        finally:
+            if not complete:
+                event(args, args.command + '.interrupted', 'Run did not finish. See the CLI error; no result was inferred.')
+
+    if args.command == 'eval':
+        if args.points < 1 or args.warmup_days < 1 or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', args.end):
+            cli.error('Use positive --points/--warmup-days and YYYY-MM-DD for --end')
+        tracked(eval_live)
+    elif args.command == 'connect':
+        return connect(args)
+    elif args.command == 'forward':
+        if args.interval_minutes < 1:
+            cli.error('Use a positive --interval-minutes')
+        tracked(forward)
+    elif args.command == 'note':
+        event(args, 'agent.note', args.message)
+    elif args.command == 'settle':
+        if not re.fullmatch(r'[\w-][\w.-]*', args.track):
+            cli.error('Use a ledger model ID, not a path')
+        tracked(settle)
+    elif args.demo:
+        with tempfile.TemporaryDirectory(prefix='priceranger-demo-') as tmp:
+            args.runs_dir, args.ledger_dir = Path(tmp) / 'lab_runs', Path(tmp) / 'forward_ledger'
+            seed_demo(args)
+            serve(args, demo=True)
+    else:
+        serve(args)
+    return 0
+
+
+if __name__ == '__main__':
+    os.umask(0o077)
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(0)

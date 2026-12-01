@@ -1,0 +1,23 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Model Lab: synthetic demo",
+      "type": "process",
+      "command": "${command:python.interpreterPath}",
+      "args": ["priceranger_lab.py", "serve", "--demo", "--port", "0", "--open"],
+      "options": {"cwd": "${workspaceFolder}"},
+      "problemMatcher": [],
+      "presentation": {"reveal": "always", "panel": "dedicated"}
+    },
+    {
+      "label": "Model Lab: member workspace",
+      "type": "process",
+      "command": "${command:python.interpreterPath}",
+      "args": ["priceranger_lab.py", "serve", "--open"],
+      "options": {"cwd": "${workspaceFolder}"},
+      "problemMatcher": [],
+      "presentation": {"reveal": "always", "panel": "dedicated"}
+    }
+  ]
+}

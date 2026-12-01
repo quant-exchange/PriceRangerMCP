@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PriceRangerAI · Model Lab</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1016;--panel:#131b25;--border:#2b3846;--text:#eff4f7;--muted:#a9bac6;--mint:#89e1c2;--cyan:#68cfff;--amber:#ffbd62;--red:#ffa0a1}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 10% 0%,#172329,transparent 58%),var(--bg);color:var(--text);font:15px/1.5 system-ui,sans-serif}
+main{max-width:1280px;margin:auto;padding:28px 24px}header,.row,.controls,.legend{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{justify-content:space-between;margin-bottom:20px}h1,h2,h3,p{margin:0}h1{font-size:clamp(26px,4vw,40px);letter-spacing:-.04em}h2{font-size:19px;margin:6px 0 12px}
+.wordmark{font-weight:750}.ember{color:var(--amber)}.blue{color:var(--cyan)}.mint{color:var(--mint)}.red{color:var(--red)}
+.bar{display:inline-block;width:.27em;height:.85em;border-radius:4px;background:linear-gradient(#f7931a,#ffca28,#00d4ff);margin:0 .04em}
+.kicker,small,code,.chip,label,.num{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}.kicker{color:var(--mint);letter-spacing:.1em;font-size:12px;font-weight:650}
+.muted,small{color:var(--muted)}small{font-size:12px}.chip{padding:5px 9px;border:1px solid var(--border);border-radius:8px;font-size:12px}
+.controls{background:#121c24;border:1px solid var(--border);border-radius:12px;padding:12px 16px;margin:14px 0}.controls label{color:var(--muted);font-size:12px}.controls select{margin-left:5px}
+select,button{background:#1b2733;color:var(--text);border:1px solid #43505c;border-radius:7px;padding:7px 10px;font:inherit}
+button,select{cursor:pointer}button:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+section,aside{min-width:0;background:linear-gradient(145deg,#17212b,var(--panel));border:1px solid var(--border);border-radius:14px;padding:20px;margin-top:12px}
+.layout{display:grid;grid-template-columns:minmax(230px,1fr) minmax(0,3fr);gap:14px}.attempts{max-height:430px;overflow:auto}
+.attempt{display:block;width:100%;margin-bottom:8px;text-align:left;background:#10171e}.attempt[aria-pressed=true]{border-color:var(--mint)}.attempt strong,.attempt small{display:block;overflow-wrap:anywhere}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:10px;margin:14px 0}
+.metric{background:#0d151e;border-radius:8px;padding:10px}.metric small,.metric b{display:block}.metric b{font-size:19px}
+svg.chart{width:100%;height:auto;max-height:310px;display:block;background:#0d151e;border-radius:8px}.chart text{fill:var(--muted);font:12px monospace}
+.legend{gap:16px;margin:8px 0;font-size:13px}.tablewrap{overflow-x:auto}table{border-collapse:collapse;font-size:13px;width:100%}td,th{text-align:left;padding:6px 8px;border-bottom:1px solid var(--border)}
+details{margin-top:12px}summary{cursor:pointer;color:var(--cyan)}.clock-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}.clock-grid>*{min-width:0}
+.digest{word-break:break-all;color:var(--mint);display:block}.commands{overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--muted)}
+#errors:not(:empty){border-left:3px solid var(--red);padding:10px;color:var(--red);white-space:pre-line}footer{margin:18px 0;color:var(--muted);font-size:13px}#activity{margin-left:auto}
+@media(max-width:720px){main{padding:16px 10px}.layout,.clock-grid{grid-template-columns:1fr;gap:0}.attempts{max-height:180px}section,aside{padding:14px}.chart text{font-size:15px}#activity{margin:0}}
+</style></head>
+<body><main>
+<header><div><div class="wordmark">Pr<span class="bar" aria-hidden="true"></span>ce<span class="ember">Ranger</span><span class="blue">AI</span></div>
+<h1>Model Lab</h1><p class="muted">Build an interval. Beat the published band. Then test it forward.</p></div>
+<div class="row"><span id="mode" class="chip"></span><span id="stream" role="status" class="chip">Connecting…</span></div></header>
+<div class="controls"><span class="kicker">01 / SOURCES</span><span id="rest" class="chip">REST · not checked</span>
+<span id="mcp" class="chip">MCP · not checked</span><span id="activity" class="muted"></span></div>
+<details><summary>Editor and harness activity</summary><ol id="eventlog"></ol></details>
+<div id="errors" role="alert"></div>
+<div class="controls"><label>Asset <select id="asset"></select></label><label>Horizon <select id="horizon"><option value="1">1H</option><option value="4" selected>4H</option></select></label>
+<span id="scope" class="muted"></span></div>
+<div class="layout"><aside><div class="kicker">02 / ITERATIONS</div><h2>Attempt timeline</h2><div class="attempts" id="attempts"></div></aside>
+<section><div class="kicker">03 / WALK-FORWARD REPLAY</div><h2 id="title">Waiting for an evaluation</h2><p id="subtitle" class="muted"></p>
+<div id="metrics" class="metrics"></div><div id="plot"></div><div class="legend"><span class="ember">■ Published 90% band</span><span class="blue">■ Candidate 90% band</span><span>━ Realized close</span><span class="red">● Candidate miss</span></div>
+<p id="comparison" class="muted"></p><details><summary>All assets in this attempt</summary><div id="allassets" class="tablewrap"></div></details>
+<details><summary>Misses and regime diagnostics</summary><div id="diagnostics" class="tablewrap"></div></details></section></div>
+<section><div class="kicker">04 / LOCAL SHA-256 FORWARD CLOCK</div><h2>Sealed before settlement</h2>
+<div class="controls"><label>Model track <select id="tracks"></select></label><label>Latest issues (end UTC) <select id="issues"></select></label></div>
+<div id="forward"></div></section>
+<details><summary>Run this from your editor</summary><pre class="commands">python priceranger_lab.py connect
+python priceranger_lab.py eval --model lab_quantile.py --assets BTC --horizon 4 --end YYYY-MM-DD --note "Regime quantiles"
+python priceranger_lab.py forward --model lab_quantile.py --assets BTC --horizon 4 --watch
+
+The CLI writes local files; the browser never executes model code or receives your member token.
+Use a reviewed model and an authorized development window. Synthetic demo data never mixes with these files.</pre></details>
+<footer>Lower interval score is better. A historical PASS requires a lower score than the paired published band and 88–92% coverage. This is not a return, trading advice, or a hosted attestation.</footer>
+</main><script>
+'use strict';
+const $ = id => document.getElementById(id);
+const make = (tag, text, cls) => {const e=document.createElement(tag); if(text!=null)e.textContent=text; if(cls)e.className=cls; return e};
+const empty = e => e.replaceChildren();
+const pct = n => n==null?'—':`${n.toFixed(2)}%`;
+const skill = n => n==null?'—':(n>0?'+':'')+pct(n);
+const price = n => n==null?'—':Number(n).toLocaleString('en-US',{maximumSignificantDigits:7});
+const opt = (el, value, text=value) => el.add(new Option(text,value));
+let state={runs:[],clocks:[],connection:{},errors:[]}, selected=null, follow=true, currentIssue=null, initialized=false;
+function metric(parent,label,text,cls=''){const e=make('div',null,'metric');e.append(make('small',label),make('b',text,cls));parent.append(e)}
+function table(parent,heads,rows){const t=make('table'),h=t.createTHead().insertRow();heads.forEach(k=>h.append(make('th',k)));
+ const b=t.createTBody();rows.forEach(row=>{const tr=b.insertRow();row.forEach(v=>tr.append(make('td',v)))});parent.append(t)}
+function pick(el, values, preferred){empty(el);values.forEach(([v,t])=>opt(el,v,t));if(values.some(([v])=>v===preferred))el.value=preferred}
+function svgNode(tag,attrs){const node=document.createElementNS('http://www.w3.org/2000/svg',tag);Object.entries(attrs).forEach(([k,v])=>node.setAttribute(k,v));return node}
+function chart(parent, points, future=false){
+ empty(parent);if(!points.length)return;
+ const W=800,H=future?145:240,x0=14,x1=680,y0=20,y1=H-22;
+ const vals=points.flatMap(r=>[...r.published,...r.candidate,...(r.close!=null?[r.close]:[])]);
+ const lo=Math.min(...vals),hi=Math.max(...vals),d=hi-lo||1;
+ const x=i=>points.length===1?(x0+x1)/2:x0+(x1-x0)*i/(points.length-1),y=v=>y1-(y1-y0)*(v-lo)/d;
+ const svg=svgNode('svg',{class:'chart',viewBox:`0 0 ${W} ${H}`,role:'img','aria-label':future?'Sealed published and candidate ranges to the target':'Candidate and published bands versus settled closes; dots mark misses'});
+ const append=(tag,attrs)=>{const n=svgNode(tag,attrs);svg.append(n);return n};
+ for(const v of [hi,(hi+lo)/2,lo]){append('line',{x1:x0,x2:x1,y1:y(v),y2:y(v),stroke:'#34414b','stroke-dasharray':'3 6'});append('text',{x:x1+10,y:y(v)+4}).textContent=price(v)}
+ for(const [key,color] of [['published','#ffbd62'],['candidate','#68cfff']]){
+   for(const side of [0,1])append('polyline',{points:points.map((r,i)=>`${x(i)},${y(r[key][side])}`).join(' '),fill:'none',stroke:color,'stroke-width':1.7});
+   const edges=points.map((r,i)=>[x(i),y(r[key][1])]).concat(points.map((r,i)=>[x(i),y(r[key][0])]).reverse());
+   append('polygon',{points:edges.map(p=>p.join(',')).join(' '),fill:color,opacity:.10});
+ }
+ const closes=points.map((r,i)=>r.close==null?null:`${x(i)},${y(r.close)}`).filter(Boolean);
+ append('polyline',{points:closes.join(' '),fill:'none',stroke:'#e8edf0','stroke-width':2});
+ points.forEach((r,i)=>{if(r.close!=null&&(r.miss||points.length<3)){const c=append('circle',{cx:x(i),cy:y(r.close),r:3.8,fill:r.miss?'#ffa0a1':'#89e1c2'});const t=svgNode('title',{});t.textContent=`${r.target||''} ${price(r.close)} ${r.miss||''}`;c.append(t)}});
+ if(future){append('text',{x:x0,y:H-3}).textContent='SEAL';append('text',{x:x1-96,y:H-3}).textContent='+ TARGET END'}
+ parent.append(svg);
+}
+function renderEval(asset,h){
+ const choices=state.runs.filter(r=>r.assets[asset]&&r.horizon===h).reverse(), list=$('attempts');empty(list);
+ if(follow || !choices.some(r=>r.id===selected))selected=choices[0]?.id;
+ for(const r of choices){const s=r.assets[asset].summary,b=make('button',null,'attempt');b.setAttribute('aria-pressed',String(r.id===selected));
+   b.append(make('strong',r.note||r.model),make('small',`${r.model} · ${r.model_sha256.slice(0,9)}`),make('span',`${s.pass?'PASS':'MISS'} · ${skill(s.vs_band_pct)} · ${pct(s.coverage_pct)}`,s.pass?'mint':'red'));
+   b.onclick=()=>{selected=r.id;follow=r===choices[0];renderEval(asset,h)};list.append(b)}
+ const r=choices.find(r=>r.id===selected);for(const id of ['metrics','plot','diagnostics','allassets'])empty($(id));
+ $('comparison').textContent='';$('subtitle').textContent='';
+ if(!r){$('title').textContent='No attempt on this asset and horizon yet';list.textContent='Run eval from a terminal or coding agent.';return}
+ const {summary:s,series,diagnostics}=r.assets[asset];$('title').textContent=r.note||r.model;
+ $('subtitle').textContent=`${r.source} · ${asset} ${h}H · ${series[0].target} to ${series.at(-1).target} UTC · file SHA-256 ${r.model_sha256.slice(0,12)}`;
+ metric($('metrics'),'VS PUBLISHED BAND',skill(s.vs_band_pct),s.vs_band_pct>0?'mint':'red');
+ metric($('metrics'),'COVERAGE / 90%',pct(s.coverage_pct),s.coverage_gate?'mint':'red');
+ metric($('metrics'),'VS EWMA',skill(s.vs_ewma_pct));metric($('metrics'),'GRADED / FALLBACK',`${s.n} / ${s.fallbacks}`);
+ chart($('plot'),series);
+ const older=choices.slice(choices.indexOf(r)+1).find(p=>{const prev=p.assets[asset].series;return prev.length===series.length&&p.source===r.source&&prev.every((x,i)=>x.target===series[i].target&&x.close===series[i].close&&x.published[0]===series[i].published[0]&&x.published[1]===series[i].published[1]&&x.anchor===series[i].anchor)});
+ $('comparison').textContent=(older?`On identical receipts vs "${older.note||older.model}": ${(s.vs_band_pct-older.assets[asset].summary.vs_band_pct).toFixed(2)} percentage points of skill. `:'')+`Interval score: ${s.model_is.toFixed(3)} model / ${s.band_is.toFixed(3)} band. ${s.ewma_n}/${s.n} paired EWMA rows.`;
+ table($('allassets'),['Asset','Rows','vs band','Coverage','Replay gate'],[...Object.entries(r.assets).map(([k,v])=>[k,v.summary]),['Pooled',r.summary]].map(([k,v])=>[k,v.n,skill(v.vs_band_pct),pct(v.coverage_pct),v.pass?'PASS':'MISS']));
+ table($('diagnostics'),['Bucket','n','Above','Below','Coverage','vs band'],Object.entries(diagnostics).map(([k,v])=>[k,v.n,v.above,v.below,pct(v.coverage_pct),skill(v.vs_band_pct)]));
+ const misses=series.filter(p=>p.miss);if(misses.length)table($('diagnostics'),['Breach (UTC)','Side','Realized close'],misses.map(p=>[p.target,p.miss,price(p.close)]));
+}
+function tick(){if(!currentIssue)return;const t=Date.parse(currentIssue.end.replace(' ','T')+'Z')-Date.now(), el=$('countdown');
+ if(el)el.textContent=currentIssue.close!=null?'Settled':t>0?`Pending · ${Math.ceil(t/60000)} min to close`:'Closed · awaiting receipt'}
+function renderClock(asset,h){
+ const tracks=state.clocks.filter(c=>c.asset===asset&&c.horizon===h);const sel=$('tracks'),iss=$('issues'),box=$('forward');empty(box);
+ const prevTrack=sel.value,prevIssue=iss.value,r=state.runs.find(r=>r.id===selected);
+ const match=r?`${r.model}-${r.model_sha256.slice(0,12)}${h===4?'_h4':''}`:'';
+ pick(sel,tracks.map(c=>[c.model,c.model]),tracks.some(c=>c.model===prevTrack)?prevTrack:match);
+ const c=tracks.find(v=>v.model===sel.value);currentIssue=null;empty(iss);
+ if(!c){box.textContent='No local sealed forecasts for this selection. Run forward to issue or settle on the live clock.';return}
+ pick(iss,c.recent.map(v=>[v.hash,`${v.end} · ${v.close==null?'pending':'settled'}`]),prevIssue);
+ const issue=c.recent.find(v=>v.hash===iss.value);currentIssue=issue;
+ const grid=make('div',null,'clock-grid'),left=make('div'),plot=make('div');
+ const status=make('strong',null,'mint');status.id='countdown';left.append(status,make('p',`Issued ${issue.issued} · ${issue.backend||'model'}`,'muted'),make('code',issue.hash,'digest'));
+ left.append(make('p',`${c.sealed} seals · ${c.settled} settled · ${c.graded} non-overlapping grades · coverage ${pct(c.coverage_pct)} · vs band ${skill(c.vs_band_pct)}`));
+ left.append(make('small',`Published ${issue.published.map(price).join(' – ')} · candidate ${issue.candidate.map(price).join(' – ')} · outcome ${price(issue.close)}`));
+ grid.append(left,plot);box.append(grid);chart(plot,[{published:[issue.anchor,issue.anchor],candidate:[issue.anchor,issue.anchor],close:issue.anchor},issue],true);tick();
+ box.append(make('small','Local checksum and settlement link verified. The shaded cone illustrates the sealed bounds, not a predicted price path.'));
+}
+function render(){
+ const err=$('errors');err.textContent=state.error||state.errors?.join('\n')||'';if(state.error)return;
+ $('mode').textContent=state.demo?'SYNTHETIC DEMO · OFFLINE':'PRIVATE LOCAL WORKSPACE';
+ for(const name of ['REST','MCP']){const c=state.connection[name],e=$(name.toLowerCase());e.textContent=`${name} · ${state.demo?'simulated':!c?'not checked':c.ok?`${c.count} accessible`:'failed'}`;e.className='chip '+(c?.ok?'mint':c?'red':'');e.title=c?.error||state.connection.checked_at||''}
+ const activity=state.events||[];empty($('eventlog'));activity.slice().reverse().forEach(e=>$('eventlog').append(make('li',`${e.at.slice(11,19)} UTC · ${e.event} · ${e.message}`)));
+ $('activity').textContent=state.demo?'No token or live data':activity.at(-1)?.message||(state.connection.checked_at?`Checked ${state.connection.checked_at.slice(0,19)} UTC`:'Run connect to verify your token');
+ const known=[...new Set([...state.runs.flatMap(r=>Object.keys(r.assets)),...state.clocks.map(c=>c.asset)])].sort();
+ const latest=state.runs.at(-1),first=latest?Object.keys(latest.assets)[0]:known[0];
+ if(!initialized&&latest){$('horizon').value=String(latest.horizon);initialized=true}
+ const names=[...new Set([...known,...(state.connection.assets||[])])],el=$('asset');pick(el,names.map(s=>[s,s]),el.value||first);
+ $('scope').textContent=`${state.runs.length} saved attempts · ${known.length} assets with local evidence`;
+ const h=Number($('horizon').value);renderEval(el.value,h);renderClock(el.value,h);
+}
+for(const id of ['asset','horizon'])$(id).onchange=()=>{follow=true;render()};
+for(const id of ['tracks','issues'])$(id).onchange=()=>renderClock($('asset').value,Number($('horizon').value));
+let generation=0;async function refresh(){const g=++generation;try{const response=await fetch('state',{cache:'no-store'});if(!response.ok)throw Error(`HTTP ${response.status}`);
+ const next=await response.json();if(g===generation){if(next.error){$('errors').textContent=next.error;$('stream').textContent='Read failed · last view stale';return}
+ state=next;render();$('stream').textContent=state.errors.length?'Verification warnings':'Watching local files'}}catch(e){$('errors').textContent=`State unavailable: ${e.message}`}}
+const events=new EventSource('events');events.onmessage=refresh;events.onerror=()=>{$('stream').textContent='Reconnecting…'};
+setInterval(tick,1000);
+</script></body></html>
