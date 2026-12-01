@@ -4,6 +4,8 @@ Open this folder in VS Code. No provider SDK, hosted agent, broker, or JavaScrip
 From a terminal, run `python priceranger_lab.py serve --demo --open` for the **offline synthetic tour**.
 The demo actually runs both included models and the local grader. It does not read your token, call
 an API, or incorporate your real ledger. Stop it with Ctrl+C before starting the member workspace.
+Keep `lab_ui.html` and `pricerangerai-wordmark.png` beside the Lab script: both views use the
+bundled website wordmark without contacting an image or font service.
 
 ## Paste into your coding assistant
 

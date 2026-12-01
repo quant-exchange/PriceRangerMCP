@@ -390,7 +390,11 @@ def serve(args, demo=False):
     feed.refresh()
     key = secrets.token_urlsafe(24)
     base = f'/{key}/'
-    html = (HERE / 'lab_ui.html').read_bytes()
+    wordmark = 'pricerangerai-wordmark.png'
+    assets = {
+        base: ('text/html; charset=utf-8', (HERE / 'lab_ui.html').read_bytes()),
+        base + wordmark: ('image/png', (HERE / wordmark).read_bytes()),
+    }
 
     class Handler(BaseHTTPRequestHandler):
         def log_request(self, *args):
@@ -403,7 +407,7 @@ def serve(args, demo=False):
             self.send_header('Referrer-Policy', 'no-referrer')
             self.send_header('X-Content-Type-Options', 'nosniff')
             self.send_header('Content-Security-Policy', "default-src 'none'; script-src 'unsafe-inline'; "
-                             "style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'")
+                             "style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'")
             if size is not None:
                 self.send_header('Content-Length', str(size))
             self.end_headers()
@@ -411,7 +415,7 @@ def serve(args, demo=False):
         def do_GET(self):
             if self.headers.get('Host', '').split(':')[0] not in ('127.0.0.1', 'localhost'):
                 return self.send_error(403)
-            if self.path not in (base, base + 'state', base + 'events'):
+            if self.path not in assets and self.path not in (base + 'state', base + 'events'):
                 return self.send_error(404, 'Open the private loopback URL printed by the Lab CLI')
             if self.path == base + 'events':
                 self.headers_for('text/event-stream')
@@ -427,8 +431,8 @@ def serve(args, demo=False):
                         revision = current
                 except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                     return
-            body = html if self.path == base else feed.body
-            self.headers_for('text/html; charset=utf-8' if self.path == base else 'application/json', len(body))
+            mime, body = assets.get(self.path, ('application/json', feed.body))
+            self.headers_for(mime, len(body))
             self.wfile.write(body)
 
     stop = threading.Event()

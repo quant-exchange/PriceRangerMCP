@@ -6,8 +6,7 @@
 *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 10% 0%,#172329,transparent 58%),var(--bg);color:var(--text);font:15px/1.5 system-ui,sans-serif}
 main{max-width:1280px;margin:auto;padding:28px 24px}header,.row,.controls,.legend{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 header{justify-content:space-between;margin-bottom:20px}h1,h2,h3,p{margin:0}h1{font-size:clamp(26px,4vw,40px);letter-spacing:-.04em}h2{font-size:19px;margin:6px 0 12px}
-.wordmark{font-weight:750}.ember{color:var(--amber)}.blue{color:var(--cyan)}.mint{color:var(--mint)}.red{color:var(--red)}
-.bar{display:inline-block;width:.27em;height:.85em;border-radius:4px;background:linear-gradient(#f7931a,#ffca28,#00d4ff);margin:0 .04em}
+.wordmark{display:block;max-width:100%;height:auto}.ember{color:var(--amber)}.blue{color:var(--cyan)}.mint{color:var(--mint)}.red{color:var(--red)}
 .kicker,small,code,.chip,label,.num{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}.kicker{color:var(--mint);letter-spacing:.1em;font-size:12px;font-weight:650}
 .muted,small{color:var(--muted)}small{font-size:12px}.chip{padding:5px 9px;border:1px solid var(--border);border-radius:8px;font-size:12px}
 .controls{background:#121c24;border:1px solid var(--border);border-radius:12px;padding:12px 16px;margin:14px 0}.controls label{color:var(--muted);font-size:12px}.controls select{margin-left:5px}
@@ -26,7 +25,7 @@ details{margin-top:12px}summary{cursor:pointer;color:var(--cyan)}.clock-grid{dis
 @media(max-width:720px){main{padding:16px 10px}.layout,.clock-grid{grid-template-columns:1fr;gap:0}.attempts{max-height:180px}section,aside{padding:14px}.chart text{font-size:15px}#activity{margin:0}}
 </style></head>
 <body><main>
-<header><div><div class="wordmark">Pr<span class="bar" aria-hidden="true"></span>ce<span class="ember">Ranger</span><span class="blue">AI</span></div>
+<header><div><img class="wordmark" src="pricerangerai-wordmark.png" alt="PriceRangerAI" width="161" height="38">
 <h1>Model Lab</h1><p class="muted">Build an interval. Beat the published band. Then test it forward.</p></div>
 <div class="row"><span id="mode" class="chip"></span><span id="stream" role="status" class="chip">Connecting…</span></div></header>
 <div class="controls"><span class="kicker">01 / SOURCES</span><span id="rest" class="chip">REST · not checked</span>

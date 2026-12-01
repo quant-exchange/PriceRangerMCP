@@ -1,17 +1,53 @@
 import argparse
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from copy import deepcopy
 from datetime import datetime, timezone
+from html.parser import HTMLParser
 from pathlib import Path
 from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.parse import urljoin
+from urllib.request import urlopen
 
 import priceranger_lab as lab
 import starter_forward_timer as timer
 
 
 class ModelLabTests(unittest.TestCase):
+    def test_header_wordmark_is_served_locally_under_the_private_url(self):
+        class Logo(HTMLParser):
+            src = None
+
+            def handle_starttag(self, tag, attrs):
+                attrs = dict(attrs)
+                if tag == 'img' and attrs.get('alt') == 'PriceRangerAI':
+                    self.src = attrs.get('src')
+
+        with tempfile.TemporaryDirectory() as tmp, subprocess.Popen(
+            [sys.executable, str(lab.HERE / 'priceranger_lab.py'), 'serve', '--port', '0'],
+            cwd=tmp, stdout=subprocess.PIPE, text=True,
+        ) as server:
+            try:
+                base = server.stdout.readline().strip().split()[-1]
+                logo = Logo()
+                with urlopen(base, timeout=5) as page:
+                    logo.feed(page.read().decode())
+                self.assertIsNotNone(logo.src)
+                image_url = urljoin(base, logo.src)
+                self.assertTrue(image_url.startswith(base))
+                with urlopen(image_url, timeout=5) as image:
+                    self.assertEqual(image.headers.get_content_type(), 'image/png')
+                    self.assertEqual(image.read(), (lab.HERE / 'pricerangerai-wordmark.png').read_bytes())
+                with self.assertRaises(HTTPError) as refused:
+                    urlopen(urljoin(base, '/' + logo.src), timeout=5)
+                self.assertEqual(refused.exception.code, 404)
+            finally:
+                server.terminate()
+
     def test_model_only_sees_settled_prefix_and_scores_non_overlapping_traded_targets(self):
         end = datetime(2025, 1, 18, tzinfo=timezone.utc)
         p = lab.synthetic_payload(4)
