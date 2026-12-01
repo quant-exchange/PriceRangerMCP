@@ -35,8 +35,13 @@ class ModelLabTests(unittest.TestCase):
                 base = server.stdout.readline().strip().split()[-1]
                 logo = Logo()
                 with urlopen(base, timeout=5) as page:
-                    logo.feed(page.read().decode())
+                    html_body = page.read().decode()
+                    logo.feed(html_body)
                 self.assertIsNotNone(logo.src)
+                for element_id in ('planner-section', 'plan-side', 'plan-roi', 'plan-entry', 'plan-stop', 'plan-cost', 'plan-dd'):
+                    self.assertIn(f'id="{element_id}"', html_body)
+                self.assertIn('function planOrder(', html_body)
+                self.assertIn('function replayStrategy(', html_body)
                 image_url = urljoin(base, logo.src)
                 self.assertTrue(image_url.startswith(base))
                 with urlopen(image_url, timeout=5) as image:

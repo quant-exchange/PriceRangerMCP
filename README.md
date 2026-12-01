@@ -20,7 +20,8 @@ trades, manage accounts, or expose our private trading desk.
 Run `python priceranger_lab.py serve --demo --open` for a **synthetic, offline** walkthrough (Python
 3.10+, no pip or npm install). Switch to `python priceranger_lab.py serve` for your private
 workspace. The dashboard follows CLI events from any coding assistant: compare historical
-attempts on identical receipts, inspect misses, then watch **separately graded** local forward seals.
+attempts on identical receipts, inspect misses, plan buy/sell ROI goals with stop-out survival
+math and exchange limit-order cancel rules, and watch **separately graded** local forward seals.
 Members use one token for REST and MCP; no token goes to the browser. See the [agent prompt,
 commands and file contract](LLM_PROMPT.md). In VS Code, open this folder and use **Tasks: Run Task → Model Lab**.
 

@@ -84,6 +84,13 @@ send your code, token, or prices anywhere. Use an isolated environment for unfam
   `serve --ledger-dir PATH` also watches pre-existing starter-timer ledgers without modifying them.
   Each settlement must pass its own checksum and link to a verified issue. 4H score totals
   exclude overlapping settled targets. Keep the runner going to build a prospective record.
+- **Strategy & limit-order planner:** Section 05 of the Lab UI juxtaposes a buy/sell ROI % goal,
+  passive limit entry offset, stop-out rule, round-trip fee, and max drawdown budget directly
+  against the active model's 90% range and replay receipts. It computes breakeven win rate,
+  5-stop survival position sizing, and explicit cancel/replace rules for resting exchange limit
+  orders (chase-cancel, expiry-cancel, stop-out/cancel-TP, and new-seal reprice). Historical
+  receipts hold hourly closes (not intra-bar high/low wicks), so replay fills are close-to-close
+  proxies for decision support only—never trading advice or automated order routing.
 - Use the same `--runs-dir PATH` / `--ledger-dir PATH` in the CLI and server when overriding
   defaults. These files contain private forecasts and licensed prices. Never commit or publish
   them. Stop the browser and CLI before removing your local data.
