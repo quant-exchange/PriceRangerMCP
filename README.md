@@ -1,219 +1,274 @@
-<img width="1944" height="432" alt="cd6a8608-3ff6-40ed-a55c-28cc55b37bf3" src="https://github.com/user-attachments/assets/1fcc8976-219b-47f0-8d53-c28d76a65761" />
-
-#
+<img width="1944" height="432" alt="PriceRangerAI MCP" src="https://github.com/user-attachments/assets/1fcc8976-219b-47f0-8d53-c28d76a65761" />
 
 > [!WARNING]
-> **Access is invite-only for now.** The Open R&D period has ended. The code in this repository
-> stays public and current, but personal tokens for the PriceRanger MCP server and REST API are
-> issued by invitation only while we move to a paid subscription with a trial. We will update this
-> README when subscriptions open.
+> **Live data access is invite-only for now.** The Open R&D period has ended while we transition
+> to a paid subscription with a trial. **You can run the entire Model Lab harness locally right now
+> on offline synthetic mock data with zero account and zero token.** When paid tokens open, one key
+> unlocks live 1H & 4H data across 72 real assets.
 
-# PriceRanger MCP Examples
+# PriceRangerAI — Model Lab, REST API & MCP
 
-Python clients for the read-only [PriceRanger MCP](https://priceranger.ai/mcp).
-Access requires an invited account for now (see the note above). These examples read published
-ranges, forecast results, coverage, uncertainty, and warnings. They do not place
-trades, manage accounts, or expose our private trading desk.
+Build, stress-test, and forward-prove your own financial price-range models right inside VS Code —
+with any LLM coding assistant (Copilot, Claude, Cursor, Codex, ChatGPT) or pure Python. Your model
+code stays private on your machine.
 
-## Model Lab: build a range model in your editor
+## At a Glance: The Three Pieces
 
-Run `python priceranger_lab.py serve --demo --open` for a **synthetic, offline** walkthrough (Python
-3.10+, no pip or npm install). Switch to `python priceranger_lab.py serve` for your private
-workspace. The dashboard follows CLI events from any coding assistant: compare historical
-attempts on identical receipts, inspect misses, plan buy/sell ROI goals with stop-out survival
-math and exchange limit-order cancel rules, and watch **separately graded** local forward seals.
-Members use one token for REST and MCP; no token goes to the browser. See the [agent prompt,
-commands and file contract](LLM_PROMPT.md). In VS Code, open this folder and use **Tasks: Run Task → Model Lab**.
-
-## Start Here: One Research Brief
-
-No LLM, provider API key, or broker account is needed.
-
-```bash
-python -m pip install "fastmcp>=3,<4"
-```
-
-Generate a personal token in [Settings](https://priceranger.ai/settings#mcp-token).
-Keep it in your environment or secret manager, not in the script or source control.
-
-### Linux, macOS, or WSL
-
-```bash
-export PRICERANGER_MCP_TOKEN='your_personal_token'
-python priceranger_mcp_quickstart.py
-```
-
-### PowerShell
-
-```powershell
-$env:PRICERANGER_MCP_TOKEN = 'your_personal_token'
-python priceranger_mcp_quickstart.py
-```
-
-### Windows Command Prompt
-
-```bat
-set PRICERANGER_MCP_TOKEN=your_personal_token
-python priceranger_mcp_quickstart.py
-```
-
-The script confirms the public analytics profile, calls `list_assets`, selects
-from `allowed_to_you`, and prints a compact `get_agent_brief` response. It uses
-the same workflow as the MCP and Settings Python reference. It does not assume
-that BTC, or any other particular symbol, belongs to your token's scope.
-
-Use `https://priceranger.ai/mcp` without a trailing slash. A personal token needs
-only an Authorization bearer header. Never send broker keys to this endpoint.
-The examples accept `PRICERANGER_TOKEN` as a legacy alias; when both are set,
-`PRICERANGER_MCP_TOKEN` wins. Rotate expired or lost tokens in Settings.
-
-## Files in This Repository
-
-| File | Purpose | LLM required? |
+| Piece | What It Is | Needs a Token? |
 |---|---|---|
-| `priceranger_mcp_quickstart.py` | Read one permitted research brief | No |
-| `priceranger_mcp_tool_eval.py` | Check the public catalog and evidence contracts | No |
-| `priceranger_mcp_eval.py` | Ask an LLM to assess current evidence and integration limits | Yes |
-| `test_examples.py` | Synthetic regression tests; no network or provider calls | No |
+| **1. Model Lab Harness** *(Start Here)* | Open-source local web app + CLI (`priceranger_lab.py`) that grades your models against a 90% price band, tests buy/sell ROI goals & limit-order cancel rules, and seals forecasts on a SHA-256 forward clock. | **No** for `--demo` mock data · **Yes** for 72 live markets |
+| **2. REST API** (`/api/band-receipts`) | 90 days of settled 1H & 4H band receipts (`anchor_close`, `band90_lo/hi`, `ewma90_lo/hi`, `realized_close`) for strict, leak-free walk-forward testing across 72 assets (US stocks, ETF, crypto, metals). | Member token (`PRICERANGER_TOKEN`) |
+| **3. MCP Server** (`https://priceranger.ai/mcp`) | 13 read-only Model Context Protocol tools streaming live `+1H..+4H` calibrated ranges, price ladders, touch/fill odds, and agent briefs directly into trading bots and AI agents. | Member token (`PRICERANGER_MCP_TOKEN`) |
 
-For the advanced examples and tests:
+One personal token unlocks both the REST API and MCP. Nothing here places trades, asks for broker
+keys, or exposes our private trading desk.
+
+---
+
+# Part 1 — PriceRanger Model Lab Harness (Main Workbench)
+
+Most trading models look great on a backtest and fail the week you run them live. **Model Lab**
+gives you an honest local workbench that runs in your browser or VS Code Simple Browser with
+**Python 3.10+ only** (no `npm install`, no `pip install` needed for the Lab itself).
+
+## Quick Start: 10-Second Offline Tour (No Token Required)
 
 ```bash
+git clone https://github.com/quant-exchange/PriceRangerMCP.git
+cd PriceRangerMCP
+python priceranger_lab.py serve --demo --open
+```
+
+> **Using VS Code?** Open this folder and run **Tasks: Run Task → Model Lab: synthetic demo**.
+> It launches the real app with two bundled models (`lab_volatility.py` and `lab_quantile.py`) on
+> simulated 1H and 4H data so you can click through every panel immediately.
+
+---
+
+## Visual Walkthrough: How the Model Lab Works
+
+### Step 1 — Iterate with Your LLM & Beat the 90% Band
+
+![Model Lab Step 1: Attempt Timeline and 90% Walk-Forward Replay](docs/img/model_lab_step1_replay.webp)
+
+*Shown on 4H offline synthetic mock data (`SIM`).*
+
+**What you're looking at (in plain English):**
+- **The Bar to Beat (amber band):** PriceRanger's published **90% persistence band** — how far price
+  normally moves over the next 1H or 4H based on current volatility. If your model can't beat this
+  simple benchmark, it has no forecasting edge.
+- **Your Candidate Model (blue band):** Every time you or your LLM edits a Python model and runs
+  `eval`, Model Lab records a new attempt in the **Attempt Timeline** with its file SHA-256 hash
+  and compares it on the **exact same historical receipts**.
+- **Two Rules to Earn a `PASS`:**
+  1. **Lower Winkler 90% Interval Score (`vs band > 0%`):** rewards tight bands, heavily penalizes
+     misses (crimson dots on the chart).
+  2. **Realized Coverage inside `88%–92%`:** a narrow band that misses 20% of the time is marked
+     **`MISS`**, preventing fake "wins."
+
+---
+
+### Step 2 — ROI % Goal, Stop-Out Risk & When to Cancel Exchange Limit Orders
+
+![Model Lab Step 2: Strategy, Stop-Out and Limit-Order Planner](docs/img/model_lab_step2_planner.webp)
+
+*Shown on 4H offline synthetic mock data (`SIM`) at a `0.15%` ROI target.*
+
+Before you ever wire a model to an exchange or broker, **Section 05** juxtaposes your buy-to-sell
+(or sell-to-buy) ROI goal directly against your model's 90% range:
+- **Order Ladder:** maps your **Take-Profit**, **Passive Limit Entry** (Market, 35%, 65%, or 100%
+  to the band edge), **Anchor**, **Chase-Cancel**, and **Stop-Out** prices on one chart.
+- **Stay-in-the-Game Survival Math:** computes the exact **Breakeven Win Rate** (net of round-trip
+  fees), **Risk : Reward ratio**, and **Max Position Size** needed to survive **5 consecutive
+  stop-outs** inside your max drawdown budget.
+- **Explicit Exchange Limit-Order Cancel Rules:**
+  - **`CANCEL · CHASE`** — cancel an unfilled resting limit if price runs away without filling you.
+  - **`CANCEL · EXPIRY`** — cancel any unfilled limit **5 minutes before bar close** so stale orders
+    never fill in the next volatility regime.
+  - **`STOP-OUT · CANCEL TP`** — if the stop-out level breaches, cancel the resting take-profit and
+    exit immediately.
+  - **`REPLACE · NEW SEAL`** — cancel and replace resting limits when the next horizon seal shifts
+    the band by more than `0.15%`.
+- **Replay Comparison Table:** compares your model's band vs. the published 90% band on fills,
+  cancelled unfilled orders, stop-outs, win rate vs. breakeven needed, net bps, and max drawdown.
+
+---
+
+### Step 3 — Seal Predictions on the Local SHA-256 Forward Clock
+
+![Model Lab Step 3: Local SHA-256 Forward Clock](docs/img/model_lab_step3_clock.webp)
+
+*Shown on 4H offline synthetic mock data (`SIM`).*
+
+Once a model clears historical replay, put it on the **Local SHA-256 Forward Clock**:
+- Before the next 1H or 4H bar closes, Model Lab writes a **write-once JSON seal** with a 64-char
+  `SHA-256` checksum (`forward_ledger/<model>-<hash>/issues/`).
+- After the bar settles, `settle` (or `forward`) grades the sealed prediction against the actual
+  settled close and verifies every hash automatically — no edits, no backdating, no hindsight.
+
+---
+
+## Elementary How-To: Build Your First Model in 4 Steps
+
+### 1. Learn the One-Function Model Contract
+
+Every model in Model Lab is just a plain Python file with **one function**:
+
+```python
+def predict_live(receipts_payload, live_anchor, live_band_lo, live_band_hi, target_time_utc):
+    """Return a 90% price range [lo, hi] strictly containing live_anchor.
+
+    receipts_payload contains ONLY settled bars and receipts strictly BEFORE the anchor bar.
+    """
+    # Example: scale the published band by 0.95x
+    mult = 0.95
+    lo = live_anchor * (live_band_lo / live_anchor) ** mult
+    hi = live_anchor * (live_band_hi / live_anchor) ** mult
+    return {"lo": lo, "hi": hi, "multiplier": mult, "backend": "my_first_model"}
+```
+
+Look at [`lab_volatility.py`](lab_volatility.py) (18 lines) and [`lab_quantile.py`](lab_quantile.py)
+(47 lines) for complete, working examples.
+
+### 2. Hand the Harness to Any Coding LLM
+
+Open [`LLM_PROMPT.md`](LLM_PROMPT.md) and paste the prompt straight into **GitHub Copilot, Claude
+Code, Cursor, Codex, or ChatGPT**. Because the Lab is driven by simple CLI commands and local JSONL
+files, *any* LLM can:
+1. Log its hypothesis (`priceranger_lab.py note "..."`)
+2. Edit your local `.py` model file
+3. Grade it strictly out of sample (`priceranger_lab.py eval ...`)
+4. Inspect the misses & regime diagnostics and iterate live while you watch the dashboard update
+
+### 3. Connect Your Member Token (Live 72 Assets)
+
+Set your personal token from [priceranger.ai/settings](https://priceranger.ai/settings#api-token)
+in your shell environment (never paste tokens into model files, prompts, or git):
+
+**Linux, macOS, or WSL:**
+```bash
+export PRICERANGER_TOKEN='your_personal_token'
+```
+
+**PowerShell:**
+```powershell
+$env:PRICERANGER_TOKEN = 'your_personal_token'
+```
+
+**Windows Command Prompt:**
+```bat
+set PRICERANGER_TOKEN=your_personal_token
+```
+
+### 4. Run the Full Member Loop (Two Terminals)
+
+**Terminal 1 — Launch the read-only local dashboard** (never receives your token):
+```bash
+python priceranger_lab.py serve --open
+```
+*(Or in VS Code: **Tasks: Run Task → Model Lab: member workspace**.)*
+
+**Terminal 2 — Verify token, evaluate attempts, and seal forward:**
+```bash
+# 1. Verify REST + MCP access across your permitted assets
+python priceranger_lab.py connect
+
+# 2. Log what you are testing (shows live in the UI activity feed)
+python priceranger_lab.py note "Compare recent volatility vs regime quantiles on 4H"
+
+# 3. Grade two models on identical, pre-holdout targets (replace YYYY-MM-DD with your exclusive cutoff)
+python priceranger_lab.py eval --model lab_volatility.py --assets BTC,ETH,SOL --horizon 4 --end 2026-11-12 --points 96 --note "01: Recent volatility"
+python priceranger_lab.py eval --model lab_quantile.py   --assets BTC,ETH,SOL --horizon 4 --end 2026-11-12 --points 96 --note "02: Regime quantiles"
+
+# 4. Seal one live 4H forecast via MCP (add --watch --interval-minutes 15 to keep running)
+python priceranger_lab.py forward --model lab_quantile.py --assets BTC,ETH,SOL --horizon 4
+
+# 5. Later, settle sealed forecasts without issuing new ones (use model ID printed by forward, without _h4)
+python priceranger_lab.py settle --track lab_quantile-<12char-hash> --assets BTC,ETH,SOL --horizon 4
+```
+
+Full rules, leakage guardrails, and file schemas are documented in [`LLM_PROMPT.md`](LLM_PROMPT.md).
+
+---
+
+# Part 2 — Agentic Development Power for Trading Bots & More (MCP & Advanced Clients)
+
+Once you're comfortable with Model Lab — or if you're building **autonomous trading bots, alert
+engines, portfolio risk monitors, or multi-agent LangGraph workflows** — this repository also ships
+production Python clients for the **13 read-only PriceRanger MCP tools** (`https://priceranger.ai/mcp`).
+
+Install the optional MCP client dependencies:
+```bash
+# Minimal install for the 1-call quickstart:
+python -m pip install "fastmcp>=3,<4"
+
+# Full install for the 13-tool contract sweep, LLM grader, and tests:
 python -m pip install -r requirements.txt
 ```
 
-The full install includes both optional LLM providers. Only the selected
-provider is imported when building the grader. The LangGraph prebuilt agent is
-pinned to its supported 1.2 line; its deprecation warning is not a service result.
-
-## Starter Models & Sealed Forward Timer (Site Downloads)
-
-The Lab includes the same standalone forward timer used by the starter kit. The starter
-models, forward timer, and independent band grader are also available directly at
-[priceranger.ai/get-started](https://priceranger.ai/get-started) and
-`https://priceranger.ai/downloads/` (same personal token):
-
+Set your token as `PRICERANGER_MCP_TOKEN` (when both are set, `PRICERANGER_MCP_TOKEN` wins over the
+`PRICERANGER_TOKEN` alias):
 ```bash
-export PRICERANGER_TOKEN='your_personal_token'
-python -m pip install numpy xgboost
-
-# Download the standalone starter scripts from priceranger.ai
-curl -sLO https://priceranger.ai/downloads/starter_tree_model.py
-curl -sLO https://priceranger.ai/downloads/starter_neural_model.py
-curl -sLO https://priceranger.ai/downloads/starter_forward_timer.py
-
-# 1. Walk-forward boosted tree (XGBoost, or --backend sklearn)
-python starter_tree_model.py --assets BTC,ETH,SOL
-
-# 2. Walk-forward pure-NumPy neural network (no PyTorch or GPU required)
-python starter_neural_model.py --assets BTC,ETH,SOL
-
-# 3. Start the sealed hourly forward timer (seals >= 60s before bar close)
-python starter_forward_timer.py --model tree --assets BTC,ETH,SOL --watch
+export PRICERANGER_MCP_TOKEN='your_personal_token'
 ```
 
-Any custom or LLM-written Python script that defines
-`predict_live(receipts_payload, live_anchor, live_band_lo, live_band_hi, target_time_utc)`
-can be passed via `--model ./my_model.py`. See
-[priceranger.ai/get-started](https://priceranger.ai/get-started) for the full
-interactive walkthrough and copy-paste LLM starter prompt.
+## 1. One-Call Agent Brief (`priceranger_mcp_quickstart.py`)
 
-## Deterministic Tool Sweep
+The simplest way to connect a bot or script to PriceRanger MCP. No LLM or provider key needed — it
+verifies your profile (`whoami`), discovers your permitted symbols (`list_assets`), and prints a
+compact `get_agent_brief` payload with live range levels, coverage, and warnings.
+
+```bash
+python priceranger_mcp_quickstart.py
+```
+
+Use `https://priceranger.ai/mcp` without a trailing slash. A personal token needs only an
+`Authorization: Bearer <token>` header.
+
+## 2. Deterministic 13-Tool Contract Sweep (`priceranger_mcp_tool_eval.py`)
+
+Before letting an autonomous agent or trading bot depend on MCP data, run the deterministic sweep.
+It calls all **13 public analytics tools**, checks schema types, freshness, null/thin fields, and
+refuses undocumented or write-capable tools with a non-zero exit code.
 
 <img width="1604" height="3164" alt="tool-sweep-dark" src="https://github.com/user-attachments/assets/783e86d3-9207-4df7-91c4-1717d12643c0" />
 
 ```bash
+# Run full 13-tool sweep on your first permitted asset
 python priceranger_mcp_tool_eval.py
+
+# Target a specific permitted asset, or emit machine-readable JSON for CI/bots
 python priceranger_mcp_tool_eval.py --asset ETH
 python priceranger_mcp_tool_eval.py --json
-```
 
-The sweep expects the 13 public analytics tools. It reports undocumented tools,
-missing tools, and private/write-capable names as failures and never invokes
-unknown tools. It requires the public analytics profile and resolves asset scope
-through `list_assets.allowed_to_you`. An empty scope or an out-of-scope override
-stops the run instead of guessing BTC.
-
-Evidence checks validate presence, types, finite values, and explicit states.
-Present-but-null evidence is not a pass. Legitimate immature or unavailable
-results are labeled rather than converted into numerical claims. Touch probes
-use a valid published forecast center; if no center exists, that probe is skipped
-with a reason instead of inventing a price.
-
-| Status | Meaning |
-|---|---|
-| `OK` | The checked evidence contract is usable, not proof of profitable trading |
-| `COLLECTING` | Explicitly immature evidence; not a measured win or loss |
-| `STALE` | Structurally valid historical evidence, not a current forecast |
-| `UNAVAILABLE` | The endpoint explicitly reports no available data |
-| `SKIPPED` | A required input is unavailable; no guessed probe was sent |
-| `THIN` | Missing, null, malformed, or unsupported evidence |
-| `FAIL` | The tool call failed |
-| `UNDOCUMENTED` | An unexpected tool appeared in the catalog and was not called |
-
-`FAIL`, `THIN`, catalog drift, or leaked private/write tools produce a nonzero
-exit. A zero exit means contract checks passed; review all other states before
-using the data. This is a client-side diagnostic, not independent certification.
-
-```bash
+# Inspect the 13-tool catalog & composition guide offline (no token needed)
 python priceranger_mcp_tool_eval.py --catalog
 python priceranger_mcp_tool_eval.py --composition
 ```
 
-Those two documentation commands need no token. The catalog text is generated
-from the sweep's plan, so it stays aligned with the checks it actually performs.
+| Status | Meaning |
+|---|---|
+| `OK` | Checked evidence contract is usable (not proof of profitable trading) |
+| `COLLECTING` | Explicitly immature evidence; not a measured win or loss |
+| `STALE` | Structurally valid historical evidence, not a current forecast |
+| `UNAVAILABLE` | Endpoint explicitly reports no available data (e.g. market closed) |
+| `SKIPPED` | Required input unavailable; no guessed probe was sent |
+| `THIN` / `FAIL` / `UNDOCUMENTED` | Contract or call failure (exits non-zero) |
 
-## Grade the 90% Band Yourself (Site Download)
+## 3. Optional Autonomous LLM Grader (`priceranger_mcp_eval.py`)
 
-`priceranger_band_check.py` (hosted at `https://priceranger.ai/downloads/priceranger_band_check.py`)
-downloads 90 days of hourly receipts for the 90% product band on every published
-asset: the price each band was published on, the band, the EWMA yardstick
-published beside it, the settled close of the bar it forecast, and every traded
-bar. It rebuilds EWMA, GARCH(1,1) and a time-of-day EWMA from those closes,
-scores all four with the interval (Winkler) score at alpha 0.10, and writes one
-PNG (skill per asset and per US stock session) plus a CSV and a JSON. Every
-formula is in the file. It needs `matplotlib` and your personal token from
-[Settings](https://priceranger.ai/settings#api-token), the same token MCP uses;
-no LLM is needed. It needs Python 3.9 or newer and is tested on 3.9, 3.12 and
-3.14, PriceRanger's own runtime. The receipts contain licensed prices: evaluate
-them, do not redistribute them. The [API page](https://priceranger.ai/developers)
-shows the same script's output on our own receipts, refreshed after every band
-cycle.
-
-```bash
-python -m pip install "matplotlib>=3.5,<4" tzdata                     # tzdata matters on Windows only
-export PRICERANGER_API_TOKEN='your_personal_token'
-curl -sLO https://priceranger.ai/downloads/priceranger_band_check.py
-python priceranger_band_check.py                                      # writes priceranger_band_check.png
-python priceranger_band_check.py --save-dir receipts                  # keep the downloads
-python priceranger_band_check.py --from-dir receipts --end 2026-11-12 # re-grade offline, up to a date
-```
-
-On PowerShell, set the token with `$env:PRICERANGER_API_TOKEN = 'your_personal_token'`.
-`PRICERANGER_MCP_TOKEN` works too. Without a token, `--email you@example.com`
-signs in with your password (prompted, or `PRICERANGER_PASSWORD`) and any 2FA
-code. Credentials are never written to disk.
-
-- Positive skill means the band had the lower mean interval score. ▲ / ▼ mark
-  per-asset differences that survive Benjamini–Yekutieli correction at 5%
-  within each asset class.
-- Every baseline is centred on the published anchor and updated with it, so it
-  knows exactly what the band knew.
-- The time-of-day profile is pooled across the selected assets of a class and
-  built from earlier days only, so grading a subset with `--assets` changes it
-  slightly.
-
-## Optional LLM Grader
+Runs a LangGraph ReAct agent (OpenAI or Anthropic) over the MCP server to independently assess
+current metrics, timestamps, baselines, and integration limitations.
 
 <img width="2264" height="5317" alt="how-it-works-dark" src="https://github.com/user-attachments/assets/76985a6a-8a06-4754-bf18-6c461a576655" />
 
 ```bash
+# Default (OpenAI):
 export OPENAI_API_KEY='your_provider_key'
 python priceranger_mcp_eval.py
 ```
 
-Or select Anthropic in your local `config.yaml` and set `ANTHROPIC_API_KEY`:
-
+Or switch to Anthropic in your local `config.yaml` and set `ANTHROPIC_API_KEY`:
 ```yaml
 provider: anthropic
 anthropic:
@@ -222,57 +277,76 @@ anthropic:
   api_key_env: ANTHROPIC_API_KEY
 ```
 
-With no config file, the grader uses its built-in OpenAI defaults. The
-`api_key_env` field is an environment-variable name, never a key. Do not commit
-your actual tokens, keys, or local config secrets. Provider calls can incur
-charges; the deterministic sweep and quick start do not need a provider key.
+The `api_key_env` field is an environment-variable name, never a secret key. Provider calls can
+incur charges; Model Lab, `priceranger_mcp_quickstart.py`, and `priceranger_mcp_tool_eval.py` do
+not require an LLM API key.
 
-The grader verifies the catalog before binding tools, checks identity and scope,
-and filters the public routing artifact to permitted assets. It asks for current
-metrics, timestamps, baselines, and limitations. It does not assume that one
-horizon wins, that a result is unique, or that a future paid/model service exists.
-The LLM's answer is a judgment, not a contract test or a trading signal.
+## 4. Standalone Starter Models & Band Grader (Site Downloads)
+
+Prefer standalone CLI scripts outside Model Lab? The starter boosted tree, pure-NumPy neural net,
+and independent band grader are hosted directly at
+[priceranger.ai/get-started](https://priceranger.ai/get-started) and
+`https://priceranger.ai/downloads/` (same personal token):
+
+```bash
+# 1. Standalone walk-forward tree & neural baselines (1H or --horizon 4)
+python -m pip install numpy xgboost
+curl -sLO https://priceranger.ai/downloads/starter_tree_model.py
+curl -sLO https://priceranger.ai/downloads/starter_neural_model.py
+python starter_tree_model.py --assets BTC,ETH,SOL --horizon 4
+python starter_neural_model.py --assets BTC,ETH,SOL --horizon 4
+
+# 2. Grade PriceRanger's published 90% band yourself vs EWMA, GARCH(1,1) & diurnal EWMA
+python -m pip install "matplotlib>=3.5,<4" tzdata   # tzdata needed on Windows only
+curl -sLO https://priceranger.ai/downloads/priceranger_band_check.py
+python priceranger_band_check.py --assets BTC,ETH,SOL,NVDA,SPY
+```
+
+---
+
+## Files in This Repository
+
+| File | Purpose | Token / LLM Needed? |
+|---|---|---|
+| `priceranger_lab.py` | **Model Lab** local web server + CLI (`serve`, `connect`, `note`, `eval`, `forward`, `settle`) | Optional (`--demo` needs none) |
+| `lab_ui.html` & `pricerangerai-wordmark.png` | Self-contained dark Model Lab dashboard (loopback-only, zero external calls) | None |
+| `lab_volatility.py` & `lab_quantile.py` | Two portable starter range models for Model Lab (`predict_live` contract) | None |
+| `starter_forward_timer.py` | SHA-256 write-once forward clock used by Model Lab and standalone runs | Token for live seals |
+| `LLM_PROMPT.md` | Copy-paste prompt, leakage rules, and file contract for any coding LLM | None |
+| `.vscode/tasks.json` | One-click VS Code tasks for the synthetic demo and member workspace | None |
+| `priceranger_mcp_quickstart.py` | One-call MCP research brief for bots & scripts | Token · No LLM |
+| `priceranger_mcp_tool_eval.py` | Deterministic 13-tool MCP contract sweep | Token · No LLM |
+| `priceranger_mcp_eval.py` | Autonomous LangGraph LLM grader over MCP | Token · OpenAI/Anthropic key |
+| `test_lab.py` & `test_examples.py` | Offline synthetic regression test suites | None |
+
+---
 
 ## Configuration
 
 | Variable | Purpose |
 |---|---|
-| `PRICERANGER_MCP_TOKEN` | Canonical personal bearer token; required for reads |
-| `PRICERANGER_TOKEN` | Legacy fallback when the canonical token is empty |
-| `PRICERANGER_MCP_URL` | Endpoint override for all examples; defaults to the public HTTPS URL |
-| `PRICERANGER_OPERATOR` | Advanced shared-admin-token identity only; personal tokens do not need it |
-| `PRICERANGER_EVAL_CONFIG` | Optional grader configuration file |
-| `PRICERANGER_EDGE_UNIVERSE_URL` | Optional public routing artifact URL |
-| `PRICERANGER_EDGE_UNIVERSE_PATH` | Optional local routing artifact for the grader |
-| `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | Optional grader provider credential |
+| `PRICERANGER_TOKEN` | Personal bearer token for Model Lab, REST API, and starter timer |
+| `PRICERANGER_MCP_TOKEN` | Canonical bearer token for MCP clients (takes precedence over `PRICERANGER_TOKEN`) |
+| `PRICERANGER_API_TOKEN` | Alias accepted by Model Lab, timer, and `priceranger_band_check.py` |
+| `PRICERANGER_API_URL` / `PRICERANGER_MCP_URL` | Optional endpoint overrides (default to `https://priceranger.ai` / `https://priceranger.ai/mcp`) |
+| `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | Optional provider key for `priceranger_mcp_eval.py` only |
+| `PRICERANGER_EVAL_CONFIG` | Optional YAML config override for the LLM grader |
 
-`env.example` is a secret-free template. No dotenv loader runs automatically.
-On POSIX shells, you can copy it to a gitignored `.env` and load it explicitly:
-
+`env.example` is a secret-free template. No `.env` file is auto-loaded — on POSIX shells you can
+copy it to a gitignored `.env` and export explicitly:
 ```bash
 cp env.example .env
-set -a
-source .env
-set +a
+set -a && source .env && set +a
 ```
-
-On PowerShell or Command Prompt, set process environment variables directly or
-use your secret manager. Values containing shell metacharacters need the quoting
-rules of that shell. Do not print tokens while troubleshooting.
 
 ## Read the Results Honestly
 
-- Check freshness, sample counts, target coverage, baseline comparisons, and warnings together.
-- Price-center grades are not buy/sell signals. A positive estimate is not proof of a tradable edge.
-- Keep forward evidence, development holdouts, and replay separate.
-- Touch/fill estimates are not actual order-book execution.
-- Corrected range-edge accounting is stop-first; check execution reconciliation before treating a counterfactual estimate as execution-proven.
-- Missing, collecting, stale, and losing results remain part of the record.
-- Your software and broker connection are yours. These examples do not expose or operate our private desk.
-- Bring-your-own-model hosted uploads remain future R&D; use `starter_forward_timer.py` for local SHA-256-sealed forward grading today.
-
-Bearer authentication and paced requests remain in the advanced clients. Polling
-faster does not create fresher research. Respect rate-limit and retry responses.
+- Check freshness, sample counts, 90% coverage, baseline comparisons, and warnings together.
+- Historical replay scores and close-to-close ROI/limit proxies are for **research and decision
+  support only** — not trading advice, return promises, or simulated order-book execution.
+- Keep development replays, sealed holdouts, and live forward seals strictly separate.
+- Local SHA-256 checksums verify local file integrity; they are not third-party attestations.
+- Your models, code, and broker integrations stay on your machine and remain your property.
 
 ## Tests
 
@@ -280,7 +354,5 @@ faster does not create fresher research. Respect rate-limit and retry responses.
 python -m unittest discover -s . -p 'test_*.py' -v
 ```
 
-Tests use synthetic responses only. They cover null evidence, invalid types,
-asset scope, missing probe prices, stale/collecting/unavailable results,
-band-lane research fencing, neutral grader wording, and refusal of
-unexpected/private tool catalogs.
+All tests run offline on synthetic fixtures — covering causal replay cutoffs, paired EWMA scoring,
+local SHA-256 tamper detection, Model Lab UI serving, and all 13 MCP contract checks.
