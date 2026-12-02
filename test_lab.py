@@ -21,11 +21,14 @@ class ModelLabTests(unittest.TestCase):
     def test_header_wordmark_is_served_locally_under_the_private_url(self):
         class Logo(HTMLParser):
             src = None
+            icon = None
 
             def handle_starttag(self, tag, attrs):
                 attrs = dict(attrs)
                 if tag == 'img' and attrs.get('alt') == 'PriceRangerAI':
                     self.src = attrs.get('src')
+                if tag == 'link' and attrs.get('rel') == 'icon':
+                    self.icon = attrs.get('href')
 
         with tempfile.TemporaryDirectory() as tmp, subprocess.Popen(
             [sys.executable, str(lab.HERE / 'priceranger_lab.py'), 'serve', '--port', '0'],
@@ -50,6 +53,13 @@ class ModelLabTests(unittest.TestCase):
                 with self.assertRaises(HTTPError) as refused:
                     urlopen(urljoin(base, '/' + logo.src), timeout=5)
                 self.assertEqual(refused.exception.code, 404)
+                self.assertEqual(logo.icon, 'favicon.svg')
+                with urlopen(urljoin(base, logo.icon), timeout=5) as fav:
+                    self.assertEqual(fav.headers.get_content_type(), 'image/svg+xml')
+                    self.assertEqual(fav.read(), (lab.HERE / 'favicon.svg').read_bytes())
+                with self.assertRaises(HTTPError) as fav_refused:
+                    urlopen(urljoin(base, '/' + logo.icon), timeout=5)
+                self.assertEqual(fav_refused.exception.code, 404)
             finally:
                 server.terminate()
 
