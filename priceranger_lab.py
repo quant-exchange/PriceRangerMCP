@@ -391,9 +391,11 @@ def serve(args, demo=False):
     key = secrets.token_urlsafe(24)
     base = f'/{key}/'
     wordmark = 'pricerangerai-wordmark.png'
+    favicon = 'favicon.svg'
     assets = {
         base: ('text/html; charset=utf-8', (HERE / 'lab_ui.html').read_bytes()),
         base + wordmark: ('image/png', (HERE / wordmark).read_bytes()),
+        base + favicon: ('image/svg+xml', (HERE / favicon).read_bytes()),
     }
 
     class Handler(BaseHTTPRequestHandler):
