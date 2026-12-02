@@ -6,9 +6,9 @@
 > on offline synthetic mock data with zero account and zero token.** When paid tokens open, one key
 > unlocks live 1H & 4H data across 72 real assets.
 
-# PriceRangerAI — Model Lab, REST API & MCP
+# PriceRangerAI: Model Lab, REST API & MCP
 
-Build, stress-test, and forward-prove your own financial price-range models right inside VS Code —
+Build, stress-test, and forward-prove your own financial price-range models right inside VS Code:
 with any LLM coding assistant (Copilot, Claude, Cursor, Codex, ChatGPT) or pure Python. Your model
 code stays private on your machine.
 
@@ -25,7 +25,7 @@ keys, or exposes our private trading desk.
 
 ---
 
-# Part 1 — PriceRanger Model Lab Harness (Main Workbench)
+# Part 1: PriceRanger Model Lab Harness (Main Workbench)
 
 Most trading models look great on a backtest and fail the week you run them live. **Model Lab**
 gives you an honest local workbench that runs in your browser or VS Code Simple Browser with
@@ -47,14 +47,14 @@ python priceranger_lab.py serve --demo --open
 
 ## Visual Walkthrough: How the Model Lab Works
 
-### Step 1 — Iterate with Your LLM & Beat the 90% Band
+### Step 1: Iterate with Your LLM & Beat the 90% Band
 
 ![Model Lab Step 1: Attempt Timeline and 90% Walk-Forward Replay](docs/img/model_lab_step1_replay.webp)
 
 *Shown on 4H offline synthetic mock data (`SIM`).*
 
 **What you're looking at (in plain English):**
-- **The Bar to Beat (amber band):** PriceRanger's published **90% persistence band** — how far price
+- **The Bar to Beat (amber band):** PriceRanger's published **90% persistence band** : how far price
   normally moves over the next 1H or 4H based on current volatility. If your model can't beat this
   simple benchmark, it has no forecasting edge.
 - **Your Candidate Model (blue band):** Every time you or your LLM edits a Python model and runs
@@ -68,7 +68,7 @@ python priceranger_lab.py serve --demo --open
 
 ---
 
-### Step 2 — ROI % Goal, Stop-Out Risk & When to Cancel Exchange Limit Orders
+### Step 2: ROI % Goal, Stop-Out Risk & When to Cancel Exchange Limit Orders
 
 ![Model Lab Step 2: Strategy, Stop-Out and Limit-Order Planner](docs/img/model_lab_step2_planner.webp)
 
@@ -79,22 +79,22 @@ Before you ever wire a model to an exchange or broker, **Section 05** juxtaposes
 - **Order Ladder:** maps your **Take-Profit**, **Passive Limit Entry** (Market, 35%, 65%, or 100%
   to the band edge), **Anchor**, **Chase-Cancel**, and **Stop-Out** prices on one chart.
 - **Stay-in-the-Game Survival Math:** computes the exact **Breakeven Win Rate** (net of round-trip
-  fees), **Risk : Reward ratio**, and **Max Position Size** needed to survive **5 consecutive
+  fees), **Risk: Reward ratio**, and **Max Position Size** needed to survive **5 consecutive
   stop-outs** inside your max drawdown budget.
 - **Explicit Exchange Limit-Order Cancel Rules:**
-  - **`CANCEL · CHASE`** — cancel an unfilled resting limit if price runs away without filling you.
-  - **`CANCEL · EXPIRY`** — cancel any unfilled limit **5 minutes before bar close** so stale orders
+  - **`CANCEL · CHASE`** : cancel an unfilled resting limit if price runs away without filling you.
+  - **`CANCEL · EXPIRY`** : cancel any unfilled limit **5 minutes before bar close** so stale orders
     never fill in the next volatility regime.
-  - **`STOP-OUT · CANCEL TP`** — if the stop-out level breaches, cancel the resting take-profit and
+  - **`STOP-OUT · CANCEL TP`** : if the stop-out level breaches, cancel the resting take-profit and
     exit immediately.
-  - **`REPLACE · NEW SEAL`** — cancel and replace resting limits when the next horizon seal shifts
+  - **`REPLACE · NEW SEAL`** : cancel and replace resting limits when the next horizon seal shifts
     the band by more than `0.15%`.
 - **Replay Comparison Table:** compares your model's band vs. the published 90% band on fills,
   cancelled unfilled orders, stop-outs, win rate vs. breakeven needed, net bps, and max drawdown.
 
 ---
 
-### Step 3 — Seal Predictions on the Local SHA-256 Forward Clock
+### Step 3: Seal Predictions on the Local SHA-256 Forward Clock
 
 ![Model Lab Step 3: Local SHA-256 Forward Clock](docs/img/model_lab_step3_clock.webp)
 
@@ -104,7 +104,7 @@ Once a model clears historical replay, put it on the **Local SHA-256 Forward Clo
 - Before the next 1H or 4H bar closes, Model Lab writes a **write-once JSON seal** with a 64-char
   `SHA-256` checksum (`forward_ledger/<model>-<hash>/issues/`).
 - After the bar settles, `settle` (or `forward`) grades the sealed prediction against the actual
-  settled close and verifies every hash automatically — no edits, no backdating, no hindsight.
+  settled close and verifies every hash automatically: no edits, no backdating, no hindsight.
 
 ---
 
@@ -162,13 +162,13 @@ set PRICERANGER_TOKEN=your_personal_token
 
 ### 4. Run the Full Member Loop (Two Terminals)
 
-**Terminal 1 — Launch the read-only local dashboard** (never receives your token):
+**Terminal 1: Launch the read-only local dashboard** (never receives your token):
 ```bash
 python priceranger_lab.py serve --open
 ```
 *(Or in VS Code: **Tasks: Run Task → Model Lab: member workspace**.)*
 
-**Terminal 2 — Verify token, evaluate attempts, and seal forward:**
+**Terminal 2: Verify token, evaluate attempts, and seal forward:**
 ```bash
 # 1. Verify REST + MCP access across your permitted assets
 python priceranger_lab.py connect
@@ -191,10 +191,10 @@ Full rules, leakage guardrails, and file schemas are documented in [`LLM_PROMPT.
 
 ---
 
-# Part 2 — Agentic Development Power for Trading Bots & More (MCP & Advanced Clients)
+# Part 2: Agentic Development Power for Trading Bots & More (MCP & Advanced Clients)
 
-Once you're comfortable with Model Lab — or if you're building **autonomous trading bots, alert
-engines, portfolio risk monitors, or multi-agent LangGraph workflows** — this repository also ships
+Once you're comfortable with Model Lab: or if you're building **autonomous trading bots, alert
+engines, portfolio risk monitors, or multi-agent LangGraph workflows**: this repository also ships
 production Python clients for the **13 read-only PriceRanger MCP tools** (`https://priceranger.ai/mcp`).
 
 Install the optional MCP client dependencies:
@@ -214,7 +214,7 @@ export PRICERANGER_MCP_TOKEN='your_personal_token'
 
 ## 1. One-Call Agent Brief (`priceranger_mcp_quickstart.py`)
 
-The simplest way to connect a bot or script to PriceRanger MCP. No LLM or provider key needed — it
+The simplest way to connect a bot or script to PriceRanger MCP. No LLM or provider key needed: it
 verifies your profile (`whoami`), discovers your permitted symbols (`list_assets`), and prints a
 compact `get_agent_brief` payload with live range levels, coverage, and warnings.
 
@@ -332,7 +332,7 @@ python priceranger_band_check.py --assets BTC,ETH,SOL,NVDA,SPY
 | `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | Optional provider key for `priceranger_mcp_eval.py` only |
 | `PRICERANGER_EVAL_CONFIG` | Optional YAML config override for the LLM grader |
 
-`env.example` is a secret-free template. No `.env` file is auto-loaded — on POSIX shells you can
+`env.example` is a secret-free template. No `.env` file is auto-loaded: on POSIX shells you can
 copy it to a gitignored `.env` and export explicitly:
 ```bash
 cp env.example .env
@@ -343,7 +343,7 @@ set -a && source .env && set +a
 
 - Check freshness, sample counts, 90% coverage, baseline comparisons, and warnings together.
 - Historical replay scores and close-to-close ROI/limit proxies are for **research and decision
-  support only** — not trading advice, return promises, or simulated order-book execution.
+  support only**: not trading advice, return promises, or simulated order-book execution.
 - Keep development replays, sealed holdouts, and live forward seals strictly separate.
 - Local SHA-256 checksums verify local file integrity; they are not third-party attestations.
 - Your models, code, and broker integrations stay on your machine and remain your property.
@@ -354,5 +354,5 @@ set -a && source .env && set +a
 python -m unittest discover -s . -p 'test_*.py' -v
 ```
 
-All tests run offline on synthetic fixtures — covering causal replay cutoffs, paired EWMA scoring,
+All tests run offline on synthetic fixtures: covering causal replay cutoffs, paired EWMA scoring,
 local SHA-256 tamper detection, Model Lab UI serving, and all 13 MCP contract checks.
