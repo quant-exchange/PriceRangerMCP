@@ -604,7 +604,13 @@ def serve(args, demo=False):
             if stop.wait(2):
                 return
 
-    with ThreadingHTTPServer(('127.0.0.1', args.port), Handler) as server:
+    class Server(ThreadingHTTPServer):
+        # A browser opens the page, its assets, the event stream and a state read at once, and reconnects an
+        # old tab's stream in a loop; the socketserver default backlog of 5 reset some of those connections.
+        request_queue_size = 64
+        daemon_threads = True    # open event streams must not hold up shutdown
+
+    with Server(('127.0.0.1', args.port), Handler) as server:
         url = f'http://127.0.0.1:{server.server_port}{base}'
         print(f'PriceRanger Model Lab ready: {url}', flush=True)
         threading.Thread(target=watch, daemon=True).start()
