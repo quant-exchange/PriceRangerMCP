@@ -172,6 +172,55 @@ class ModelLabTests(unittest.TestCase):
             feed.refresh(full=False)
             self.assertIn('corrupted seal', json.loads(feed.body)['errors'][0], 'the periodic sweep still re-verifies')
 
+    def test_model_notes_need_plain_english_and_the_math_and_are_pinned_to_the_model_version(self):
+        self.assertEqual(lab.check_notes('## Plain English\nIt widens.\n\n## The math\n$w = z\\sigma$'), [])
+        self.assertEqual(lab.check_notes('## plain english\nIt widens.'), ['needs a non-empty "## The math" section'])
+        self.assertEqual(len(lab.check_notes('# Title only')), 2)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            args = argparse.Namespace(runs_dir=root / 'runs', ledger_dir=root / 'clock')
+            lab.seed_demo(args)
+            feed = lab.Feed(args.runs_dir, args.ledger_dir, True)
+            feed.refresh()
+            state = json.loads(feed.body)
+            for name in ('lab_volatility', 'lab_quantile'):
+                _, digest = lab.model_file(lab.HERE / f'{name}.py')
+                text = state['notes'][f'{name}-{digest[:12]}']['text']
+                self.assertEqual(lab.check_notes(text), [], f'{name}.md is the example every member copies')
+            model = root / 'my_model.py'
+            model.write_text((lab.HERE / 'lab_volatility.py').read_text())
+            runs = ['--runs-dir', str(args.runs_dir)]
+            with patch('sys.stdout'):
+                self.assertEqual(lab.main(['notes', '--model', str(model), *runs]), 1, 'no notes file is a failure')
+            model.with_suffix('.md').write_text('## Plain English\nRecent moves, scaled.\n')
+            with patch('sys.stdout'):
+                self.assertEqual(lab.main(['notes', '--model', str(model), *runs]), 1, 'the math is required too')
+            model.with_suffix('.md').write_text('## Plain English\nRecent moves, scaled.\n\n## The math\n$$w = z\\hat\\sigma\\sqrt{h}$$\n')
+            with patch('sys.stdout'):
+                self.assertEqual(lab.main(['notes', '--model', str(model), *runs]), 0)
+            _, digest = lab.model_file(model)
+            feed.refresh(full=False)
+            self.assertIn('$$w', json.loads(feed.body)['notes'][f'my_model-{digest[:12]}']['text'])
+            model.write_text(model.read_text() + '\n# changed\n')
+            _, changed = lab.model_file(model)
+            self.assertNotEqual(changed[:12], digest[:12], 'edited code gets its own pinned notes, not the old ones')
+
+    def test_forward_tracks_carry_a_day_level_test_against_the_band(self):
+        self.assertEqual(lab.day_proof({'2026-12-01': [10.0, 9.0]})['t'], None, 'one day is not a test')
+        days = {f'2026-12-{d:02d}': [10.0, 10.0 - 0.5 - 0.1 * (d % 3)] for d in range(1, 13)}
+        proof = lab.day_proof(days)
+        self.assertEqual((proof['days'], proof['days_better']), (12, 12))
+        self.assertGreater(proof['t'], 2)
+        mixed = lab.day_proof({f'2026-12-{d:02d}': [10.0, 10.0 + (1 if d % 2 else -1)] for d in range(1, 13)})
+        self.assertLess(abs(mixed['t']), 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            args = argparse.Namespace(runs_dir=root / 'runs', ledger_dir=root / 'clock')
+            lab.seed_demo(args)
+            state = lab.snapshot(args.runs_dir, args.ledger_dir, lab.inventory(args.runs_dir, args.ledger_dir))
+            self.assertEqual({t['days'] for t in state['tracks'].values()}, {1})
+            self.assertEqual(set(state['tracks']), {c['model'] for c in state['clocks']})
+
     def test_connection_status_requires_successful_reads_not_token_presence(self):
         with tempfile.TemporaryDirectory() as tmp:
             args = argparse.Namespace(runs_dir=Path(tmp))

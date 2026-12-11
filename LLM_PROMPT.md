@@ -13,7 +13,8 @@ bundled website wordmark without contacting an image or font service.
 > model I have reviewed, a permitted asset, and a development window I approve. Don't print any
 > credentials, feed raw receipts to a hosted LLM, open the holdout, or trade. Record your hypothesis
 > with the Lab `note` command. Run the reference model, implement one change in my local model,
-> then grade it on **the identical targets**. Show me the interval scores, coverage, miss direction,
+> and write or update its notes file (`my_model.md`: "## Plain English", then "## The math"), then
+> grade it on **the identical targets**. Show me the interval scores, coverage, miss direction,
 > and where the idea failed as well as where it helped. Distinguish development replay from live
 > forward results. If I approve the model, issue one new forward forecast. Don't start a watcher
 > or change the experiment after seeing its forward results without asking me.
@@ -50,6 +51,23 @@ bundled website wordmark without contacting an image or font service.
    `python priceranger_lab.py settle --track MODEL_ID --assets BTC,ETH --horizon 4`. Use the model
    ID printed by `forward`, without the `_h4` directory suffix.
 
+## Model notes: plain English and the math
+
+Every model `name.py` ships a `name.md` beside it with two sections, in this order:
+
+- **`## Plain English`**: what the model does, why it might beat the published band, and where it
+  should fail, written for someone with no formulas. Name the market situations, not the code.
+- **`## The math`**: the same model as mathematics. Define the inputs and their timing (what is known
+  at the anchor), the target, the estimator and its loss, any calibration step, the forecast
+  formula, and the assumptions a reader should test. Use `$inline$` and `$$display$$` LaTeX.
+
+`lab_volatility.md` and `lab_quantile.md` are worked examples. `eval` and `forward` copy the notes
+into `lab_runs/notes/<model>-<entry-hash>.md`, so the explanation stays pinned to the exact code
+behind each result, and the Lab shows it beside the evidence in a scrolling panel with a tab per
+section. Check a notes file before grading with `python priceranger_lab.py notes --model name.py`
+(non-zero exit when a section is missing). When you change the model, update its notes in the same
+step: notes that describe a different version are flagged as such in the Lab.
+
 ## Model and file contract
 
 Use the same synchronous entry point as the starter timer:
@@ -78,6 +96,10 @@ send your code, token, or prices anywhere. Use an isolated environment for unfam
   including the model entry-file SHA-256, cutoff, source, note, scores, per-asset time series,
   breaches and diagnostics. `lab_runs/events.jsonl` records CLI milestones and optional `note`
   events. Any editor can drive this contract. The Lab doesn't inspect or transmit IDE chats.
+- **Forward evidence:** the Lab pools a track's settled grades by UTC day and reports days better
+  than the published band and a day-level t statistic. A rule of thumb for forward evidence is
+  t ≥ 2 over 10 or more days. It counts each day once but cannot know how many other models you
+  tried first, so keep every attempt in the Lab history and report the count.
 - **Forward:** `forward_ledger/<model>-<entry-hash>[_h4]/{issues,settlements}/<ASSET>/`
   is the original timer format. A changed entry file gets a new track. Changes to **imports,
   weights or environment** aren't in that entry hash: version your whole model separately.

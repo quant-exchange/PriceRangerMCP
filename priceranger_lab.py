@@ -31,6 +31,10 @@ import starter_forward_timer as timer
 
 HERE = Path(__file__).resolve().parent
 HOUR = timedelta(hours=1)
+# Every model `name.py` ships `name.md`: how it works in plain words, then the same thing as mathematics.
+# Pinned to the exact model version when eval or forward runs, and shown beside its evidence in the Lab.
+NOTE_SECTIONS = ('Plain English', 'The math')
+NOTE_LIMIT = 64 * 1024
 SYMBOL = re.compile(r'[A-Z][A-Z0-9.-]{0,14}')
 
 
@@ -71,6 +75,66 @@ def write_json(path, obj):
             tmp.replace(path)
         finally:
             tmp.unlink(missing_ok=True)
+
+
+def write_text(path, text):
+    private_dir(path.parent)
+    with tempfile.NamedTemporaryFile('w', encoding='utf-8', dir=path.parent, delete=False) as f:
+        tmp = Path(f.name)
+        try:
+            f.write(text)
+            f.close()
+            tmp.replace(path)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
+def note_sections(text):
+    """Each `## Heading` of a notes file mapped to its body."""
+    sections, current = {}, None
+    for line in text.splitlines():
+        if line.startswith('## '):
+            current = line[3:].strip().strip('#').strip()
+            sections[current] = []
+        elif current is not None:
+            sections[current].append(line)
+    return {name: '\n'.join(body).strip() for name, body in sections.items()}
+
+
+def check_notes(text):
+    """What keeps a notes file from meeting the contract; empty when it does."""
+    if len(text.encode('utf-8')) > NOTE_LIMIT:
+        return [f'longer than {NOTE_LIMIT // 1024} KB']
+    found = {name.lower(): body for name, body in note_sections(text).items()}
+    return [f'needs a non-empty "## {name}" section' for name in NOTE_SECTIONS if not found.get(name.lower())]
+
+
+def attach_notes(args, path, module, digest):
+    """Pin `<model>.md` beside the model file to this exact model version under `<runs>/notes/`."""
+    source, key = Path(path).with_suffix('.md'), f'{module.__name__}-{digest[:12]}'
+    if not source.is_file():
+        return {'model': key, 'attached': False, 'problems': [f'no {source.name} beside {Path(path).name}']}
+    text = source.read_text(encoding='utf-8')
+    problems = check_notes(text)
+    attached = len(text.encode('utf-8')) <= NOTE_LIMIT
+    if attached:
+        write_text(args.runs_dir / 'notes' / f'{key}.md', text)
+    return {'model': key, 'attached': attached, 'problems': problems}
+
+
+def warn_notes(report):
+    if report['problems']:
+        print(f"[notes] {report['model']}: {'; '.join(report['problems'])}. "
+              f'Write {", ".join(NOTE_SECTIONS)} sections (LLM_PROMPT.md, Model notes).', file=sys.stderr)
+
+
+def notes(args):
+    model, digest = model_file(args.model)
+    report = attach_notes(args, args.model, model, digest)
+    print(json.dumps(report))
+    if report['attached']:
+        event(args, 'notes.attached', f'{report["model"]}: model notes pinned to this version.', model=report['model'])
+    return 1 if report['problems'] else 0
 
 
 def append_json(path, obj):
@@ -238,6 +302,7 @@ def save_run(args, model, digest, payloads, end, source):
 
 def eval_live(args):
     model, digest = model_file(args.model)
+    warn_notes(attach_notes(args, args.model, model, digest))
     token = timer.resolve_token()
     end = datetime.fromisoformat(args.end).replace(tzinfo=timezone.utc)
     event(args, 'eval.started', f'Replaying {model.__name__} · {args.horizon}H · {", ".join(args.assets)}.',
@@ -271,6 +336,7 @@ def forward_tick(args, model, key, digest, token):
 
 def forward(args):
     model, digest = model_file(args.model)
+    warn_notes(attach_notes(args, args.model, model, digest))
     key = f'{model.__name__}-{digest[:12]}'
     token = timer.resolve_token()
     private_dir(args.ledger_dir)
@@ -310,13 +376,30 @@ def verified(path, stamp, size):
 
 def inventory(runs, ledger):
     paths = [runs / 'history.jsonl', runs / 'connection.json', runs / 'events.jsonl']
+    paths.extend(sorted((runs / 'notes').glob('*.md')))
     for kind in ('issues', 'settlements'):
         paths.extend(sorted(ledger.glob(f'*/{kind}/*/*.json')))
     return tuple((p, st.st_mtime_ns, st.st_size) for p in paths if p.is_file() for st in (p.stat(),))
 
 
+def day_proof(days):
+    """Day-level paired test of a forward track against the published band, pooled across its assets.
+
+    Each UTC day is one observation (its percentage improvement in summed interval score), so a burst of hours on
+    one day cannot pass for many independent wins. A rule of thumb, not a guarantee: t >= 2 over >= 10 days.
+    It cannot know how many other models were tried before this one.
+    """
+    diffs = [100 * (1 - model / band) for band, model in days.values() if band > 0]
+    out = {'days': len(diffs), 'days_better': sum(d > 0 for d in diffs),
+           'mean_daily_pct': statistics.fmean(diffs) if diffs else None, 't': None}
+    if len(diffs) >= 3 and statistics.stdev(diffs) > 0:
+        out['t'] = statistics.fmean(diffs) / (statistics.stdev(diffs) / math.sqrt(len(diffs)))
+    return out
+
+
 def snapshot(runs, ledger, files, demo=False):
-    state = {'demo': demo, 'runs': [], 'connection': {}, 'events': [], 'clocks': [], 'errors': []}
+    state = {'demo': demo, 'runs': [], 'connection': {}, 'events': [], 'clocks': [], 'tracks': {}, 'notes': {},
+             'errors': []}
     issues, settled = {}, {}
     for path, stamp, size in files:
         try:
@@ -335,6 +418,10 @@ def snapshot(runs, ledger, files, demo=False):
                             state['errors'].append(f'{path.name} line {number}: {err}')
             elif path == runs / 'connection.json':
                 state['connection'] = json.loads(path.read_text(encoding='utf-8'))
+            elif path.parent == runs / 'notes':
+                if size > NOTE_LIMIT:
+                    raise ValueError(f'longer than {NOTE_LIMIT // 1024} KB')
+                state['notes'][path.stem] = {'text': path.read_text(encoding='utf-8'), 'updated_ns': stamp}
             else:
                 namespace, kind, asset, name = path.relative_to(ledger).parts
                 obj = verified(path, stamp, size)
@@ -359,6 +446,7 @@ def snapshot(runs, ledger, files, demo=False):
             state['errors'].append(f'{"/".join(key)}: settlement does not match issue')
             s = None
         grouped[key[:2]].append((issue, s))
+    pooled = defaultdict(lambda: {'assets': 0, 'graded': [], 'days': defaultdict(lambda: [0.0, 0.0])})
     for (namespace, asset), pairs in sorted(grouped.items()):
         pairs.sort(key=lambda pair: pair[0]['target_time_utc'])
         recent, last, graded = [], None, []
@@ -369,6 +457,13 @@ def snapshot(runs, ledger, files, demo=False):
                 graded.append(s)
                 last = target
         b = sum(s['band_score'] for s in graded)
+        track = pooled[namespace]
+        track['assets'] += 1
+        track['graded'].extend(graded)
+        for s in graded:
+            day = track['days'][s['target_time_utc'][:10]]
+            day[0] += s['band_score']
+            day[1] += s['model_score']
         for issue, s in pairs[-8:][::-1]:
             recent.append({'hash': issue['sha256'], 'issued': issue['issued_at_utc'], 'end': issue['target_end_utc'],
                            'anchor': issue['anchor'], 'published': issue['published_band'], 'candidate': issue['candidate_band'],
@@ -378,6 +473,13 @@ def snapshot(runs, ledger, files, demo=False):
                                 'vs_band_pct': 100 * (1 - sum(s['model_score'] for s in graded) / b) if b else None,
                                 'coverage_pct': 100 * statistics.fmean(s['model_covered'] for s in graded) if graded else None,
                                 'recent': recent})
+    for namespace, track in pooled.items():
+        graded, band = track['graded'], sum(s['band_score'] for s in track['graded'])
+        state['tracks'][namespace] = {
+            'assets': track['assets'], 'graded': len(graded),
+            'vs_band_pct': 100 * (1 - sum(s['model_score'] for s in graded) / band) if band else None,
+            'coverage_pct': 100 * statistics.fmean(s['model_covered'] for s in graded) if graded else None,
+            **day_proof(track['days'])}
     return state
 
 
@@ -385,6 +487,10 @@ def fingerprint(runs, ledger):
     """Cheap change signal: the run files plus every ledger directory. Lab writes are atomic renames, which update
     their directory, so a few hundred stats stand in for one per sealed file between full sweeps."""
     marks = []
+    try:
+        marks.append((str(runs / 'notes'), (runs / 'notes').stat().st_mtime_ns))
+    except OSError:
+        pass
     for path in (runs / 'history.jsonl', runs / 'connection.json', runs / 'events.jsonl'):
         try:
             st = path.stat()
@@ -536,6 +642,7 @@ def seed_demo(args):
         p = synthetic_payload(h)
         for filename, note in [('lab_volatility.py', 'Recent volatility'), ('lab_quantile.py', 'Regime quantiles')]:
             model, digest = model_file(HERE / filename)
+            attach_notes(args, HERE / filename, model, digest)
             options = argparse.Namespace(horizon=h, warmup_days=7, points=60, note=note, runs_dir=args.runs_dir)
             save_run(options, model, digest, [p], end, 'Synthetic replay')
         # A simulated issue, then its actual synthetic settlement through the same timer as live.
@@ -551,7 +658,7 @@ def seed_demo(args):
 def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__)
     commands = cli.add_subparsers(dest='command', required=True)
-    for name in ('serve', 'connect', 'eval', 'forward', 'settle', 'note'):
+    for name in ('serve', 'connect', 'eval', 'forward', 'settle', 'note', 'notes'):
         p = commands.add_parser(name)
         p.add_argument('--runs-dir', type=Path, default=Path('lab_runs'))
         if name in ('serve', 'forward', 'settle'):
@@ -560,7 +667,7 @@ def main(argv=None):
             p.add_argument('--port', type=int, default=8765)
             p.add_argument('--demo', action='store_true', help='Offline synthetic workspace (ignores both directory flags)')
             p.add_argument('--open', action='store_true', help='Open the local browser')
-        if name in ('eval', 'forward'):
+        if name in ('eval', 'forward', 'notes'):
             p.add_argument('--model', type=Path, required=True)
         if name in ('eval', 'forward', 'settle'):
             p.add_argument('--assets', type=symbols, default=['BTC'])
@@ -593,6 +700,8 @@ def main(argv=None):
         tracked(eval_live)
     elif args.command == 'connect':
         return connect(args)
+    elif args.command == 'notes':
+        return notes(args)
     elif args.command == 'forward':
         if args.interval_minutes < 1:
             cli.error('Use a positive --interval-minutes')
