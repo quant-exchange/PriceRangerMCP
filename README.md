@@ -134,7 +134,8 @@ Every model also ships a notes file beside it, `my_first_model.md`, with two sec
 **`## Plain English`** (what it does, why it might work, where it should fail, no formulas) and
 **`## The math`** (inputs and their timing, target, estimator, calibration, assumptions, in LaTeX).
 `eval` and `forward` pin the notes to the exact model version, and the Lab shows them beside the
-evidence in a scrolling panel, one tab per section. They are written for two readers: a person
+evidence in a scrolling panel, one tab per section, with the LaTeX drawn as readable math (hover a
+formula for its source) and a third tab holding the raw file. They are written for two readers: a person
 learning why a model works, and the next coding LLM that has to improve it. See
 [`lab_volatility.md`](lab_volatility.md) and [`lab_quantile.md`](lab_quantile.md), and check yours with
 `python priceranger_lab.py notes --model my_first_model.py`.
