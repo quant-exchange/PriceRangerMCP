@@ -11,6 +11,7 @@ import os
 import random
 import re
 import secrets
+import signal
 import statistics
 import sys
 import tempfile
@@ -23,7 +24,6 @@ import uuid
 import webbrowser
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
-from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -293,9 +293,19 @@ def settle(args):
         print(json.dumps({'model': namespace, 'asset': sym, 'new_settlements': count}))
 
 
-@lru_cache(maxsize=16384)
+# Sealed files are write-once, so a file whose (mtime, size) is unchanged is the file already verified. Keyed by
+# path, not an LRU: a bounded LRU smaller than the ledger misses on every pass of a full scan, and a long-running
+# forward clock writes tens of thousands of seals.
+_VERIFIED: dict = {}
+
+
 def verified(path, stamp, size):
-    return timer.verify_sealed(path)
+    hit = _VERIFIED.get(path)
+    if hit is not None and hit[0] == (stamp, size):
+        return hit[1]
+    obj = timer.verify_sealed(path)
+    _VERIFIED[path] = ((stamp, size), obj)
+    return obj
 
 
 def inventory(runs, ledger):
@@ -338,6 +348,8 @@ def snapshot(runs, ledger, files, demo=False):
         except (OSError, KeyError, ValueError, TypeError) as err:
             state['errors'].append(f'{path.name}: {err}')
     state['events'] = state['events'][-20:]
+    for gone in _VERIFIED.keys() - {path for path, _, _ in files}:
+        del _VERIFIED[gone]
     for key in settled.keys() - issues.keys():
         state['errors'].append(f'{"/".join(key)}: settlement without a verified issue')
     grouped = defaultdict(list)
@@ -369,13 +381,43 @@ def snapshot(runs, ledger, files, demo=False):
     return state
 
 
+def fingerprint(runs, ledger):
+    """Cheap change signal: the run files plus every ledger directory. Lab writes are atomic renames, which update
+    their directory, so a few hundred stats stand in for one per sealed file between full sweeps."""
+    marks = []
+    for path in (runs / 'history.jsonl', runs / 'connection.json', runs / 'events.jsonl'):
+        try:
+            st = path.stat()
+            marks.append((str(path), st.st_mtime_ns, st.st_size))
+        except OSError:
+            marks.append((str(path), None, None))
+    stack = [ledger]
+    while stack:
+        directory = stack.pop()
+        try:
+            marks.append((str(directory), directory.stat().st_mtime_ns))
+            with os.scandir(directory) as entries:
+                stack.extend(Path(entry.path) for entry in entries if entry.is_dir(follow_symlinks=False))
+        except OSError:
+            continue
+    return tuple(sorted(marks, key=lambda mark: mark[0]))
+
+
 class Feed:
+    # The watch loop re-checks every file at least this often, so an in-place edit that leaves its directory
+    # untouched is still caught.
+    FULL_SWEEP_SECONDS = 30
+
     def __init__(self, runs, ledger, demo):
         self.runs, self.ledger, self.demo = runs, ledger, demo
-        self.revision, self.files, self.body = 0, None, b''
+        self.revision, self.files, self.body = 0, None, json.dumps({'loading': 'Verifying sealed files'}).encode()
         self.changed = threading.Condition()
+        self.marks, self.swept = None, 0.0
 
-    def refresh(self):
+    def refresh(self, full=True):
+        marks, started = fingerprint(self.runs, self.ledger), time.monotonic()
+        if not full and marks == self.marks and started - self.swept < self.FULL_SWEEP_SECONDS:
+            return
         files = inventory(self.runs, self.ledger)
         if files != self.files:
             body = json.dumps(snapshot(self.runs, self.ledger, files, self.demo), allow_nan=False).encode()
@@ -383,11 +425,12 @@ class Feed:
                 self.body, self.files = body, files
                 self.revision += 1
                 self.changed.notify_all()
+        # Recorded only after a successful read, so a failed pass is retried on the next tick.
+        self.marks, self.swept = marks, started
 
 
 def serve(args, demo=False):
     feed = Feed(args.runs_dir, args.ledger_dir, demo)
-    feed.refresh()
     key = secrets.token_urlsafe(24)
     base = f'/{key}/'
     wordmark = 'pricerangerai-wordmark.png'
@@ -440,9 +483,10 @@ def serve(args, demo=False):
     stop = threading.Event()
 
     def watch():
-        while not stop.wait(2):
+        full = True    # the first pass verifies every seal while the page already says it is doing so
+        while True:
             try:
-                feed.refresh()
+                feed.refresh(full=full)
             except (OSError, ValueError, TypeError, KeyError) as err:
                 # Fail visibly instead of displaying stale evidence as if verification succeeded.
                 with feed.changed:
@@ -450,6 +494,9 @@ def serve(args, demo=False):
                     feed.files = None
                     feed.revision += 1
                     feed.changed.notify_all()
+            full = False
+            if stop.wait(2):
+                return
 
     with ThreadingHTTPServer(('127.0.0.1', args.port), Handler) as server:
         url = f'http://127.0.0.1:{server.server_port}{base}'
@@ -568,6 +615,8 @@ def main(argv=None):
 
 if __name__ == '__main__':
     os.umask(0o077)
+    # `docker stop` and service managers send SIGTERM: exit the way Ctrl-C does instead of being killed mid-wait.
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
         sys.exit(main())
     except KeyboardInterrupt:
