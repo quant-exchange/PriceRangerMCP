@@ -137,6 +137,41 @@ class ModelLabTests(unittest.TestCase):
             feed.refresh()
             self.assertIn('corrupted seal', json.loads(feed.body)['errors'][0])
 
+    def test_unchanged_seals_are_verified_once_and_new_ones_are_seen_by_the_cheap_poll(self):
+        # A long-running forward clock holds tens of thousands of seals; re-hashing all of them every two seconds
+        # kept the dashboard busy for over a minute per pass.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            args = argparse.Namespace(runs_dir=root / 'runs', ledger_dir=root / 'clock')
+            lab.seed_demo(args)
+            feed = lab.Feed(args.runs_dir, args.ledger_dir, True)
+            with patch.object(timer, 'verify_sealed', wraps=timer.verify_sealed) as checks:
+                feed.refresh()
+                first = checks.call_count
+                self.assertGreater(first, 0)
+                lab.event(args, 'agent.note', 'Touch the runs only')
+                feed.refresh()
+                self.assertEqual(checks.call_count, first, 'an unchanged seal is not re-hashed')
+            revision = feed.revision
+            feed.refresh(full=False)
+            self.assertEqual(feed.revision, revision, 'an idle poll does not rebuild')
+            issue = next(args.ledger_dir.glob('*/issues/*/*.json'))
+            extra = timer.verify_sealed(issue)
+            extra['target_time_utc'] = '2025-02-03 00:00:00'
+            extra.pop('sha256')
+            tmp_file = issue.with_name('incoming.tmp')
+            tmp_file.write_text(json.dumps(timer.seal(extra)))
+            tmp_file.replace(issue.with_name('20250203T00.json'))
+            feed.refresh(full=False)
+            self.assertGreater(feed.revision, revision, 'an atomic write is seen without a full sweep')
+            self.assertEqual(sum(c['sealed'] for c in json.loads(feed.body)['clocks']), 3)
+            bad = timer.verify_sealed(issue)
+            bad['anchor'] = 1.0
+            issue.write_text(json.dumps(bad))
+            feed.swept -= lab.Feed.FULL_SWEEP_SECONDS
+            feed.refresh(full=False)
+            self.assertIn('corrupted seal', json.loads(feed.body)['errors'][0], 'the periodic sweep still re-verifies')
+
     def test_connection_status_requires_successful_reads_not_token_presence(self):
         with tempfile.TemporaryDirectory() as tmp:
             args = argparse.Namespace(runs_dir=Path(tmp))

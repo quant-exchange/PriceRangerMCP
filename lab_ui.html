@@ -343,7 +343,7 @@ for(const id of ['asset','horizon'])$(id).onchange=()=>{follow=true;render()};
 for(const id of ['tracks','issues'])$(id).onchange=()=>{const a=$('asset').value,h=Number($('horizon').value);renderClock(a,h);renderPlanner(a,h)};
 for(const id of ['plan-side','plan-roi','plan-entry','plan-stop','plan-cost','plan-dd']){const el=$(id);el.onchange=el.oninput=()=>renderPlanner($('asset').value,Number($('horizon').value));}
 let generation=0;async function refresh(){const g=++generation;try{const response=await fetch('state',{cache:'no-store'});if(!response.ok)throw Error(`HTTP ${response.status}`);
- const next=await response.json();if(g===generation){if(next.error){$('errors').textContent=next.error;$('stream').textContent='Read failed · last view stale';return}
+ const next=await response.json();if(g===generation){if(next.loading){$('stream').textContent=`${next.loading}…`;return}if(next.error){$('errors').textContent=next.error;$('stream').textContent='Read failed · last view stale';return}
  state=next;render();$('stream').textContent=state.errors.length?'Verification warnings':'Watching local files'}}catch(e){$('errors').textContent=`State unavailable: ${e.message}`}}
 const events=new EventSource('events');events.onmessage=refresh;events.onerror=()=>{$('stream').textContent='Reconnecting…'};
 setInterval(tick,1000);
