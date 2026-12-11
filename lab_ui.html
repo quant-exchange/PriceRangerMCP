@@ -144,7 +144,7 @@ function inline(parent,text){const re=/(`[^`]+`|\$[^$\n]+\$|\*\*[^*]+\*\*|\*[^*\
  while((m=re.exec(text))){if(m.index>last)parent.append(text.slice(last,m.index));const t=m[0];
   parent.append(t[0]==='`'?make('code',t.slice(1,-1)):t[0]==='$'?make('code',t.slice(1,-1),'math'):t.startsWith('**')?make('strong',t.slice(2,-2)):make('em',t.slice(1,-1)));last=m.index+t.length}
  if(last<text.length)parent.append(text.slice(last))}
-function markdown(parent,text){const lines=text.replace(/\r/g,'').split('\n');let i=0,list=null,para=[];
+function markdown(parent,text){const lines=text.replace(/\r/g,'').split('\n');let i=0,list=null,last=null,para=[];
  const flush=()=>{if(para.length){const p=make('p');inline(p,para.join(' '));parent.append(p);para=[]}};
  while(i<lines.length){const line=lines[i],trim=line.trim();
   if(trim.length>4&&trim.startsWith('$$')&&trim.endsWith('$$')){flush();list=null;parent.append(make('pre',trim.slice(2,-2).trim(),'math'));i++;continue}
@@ -159,9 +159,10 @@ function markdown(parent,text){const lines=text.replace(/\r/g,'').split('\n');le
    wrap.append(table);parent.append(wrap);continue}
   const item=line.match(/^\s*([-*]|\d+\.)\s+(.*)$/);
   if(item){flush();const kind=/\d/.test(item[1])?'OL':'UL';if(!list||list.tagName!==kind){list=make(kind.toLowerCase());parent.append(list)}
-   const li=make('li');inline(li,item[2]);list.append(li);i++;continue}
-  if(!trim){flush();list=null;i++;continue}
-  list=null;para.push(trim);i++}
+   const li=make('li');inline(li,item[2]);list.append(li);last=li;i++;continue}
+  if(list&&last&&/^\s+\S/.test(line)){inline(last,' '+trim);i++;continue}
+  if(!trim){flush();list=null;last=null;i++;continue}
+  list=null;last=null;para.push(trim);i++}
  flush()}
 function noteSections(text){const out={};let cur=null;for(const line of text.replace(/\r/g,'').split('\n')){
   if(line.startsWith('## ')){cur=line.slice(3).replace(/#+\s*$/,'').trim();out[cur]=[]}else if(cur!==null)out[cur].push(line)}
