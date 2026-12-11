@@ -29,6 +29,12 @@ details{margin-top:12px}summary{cursor:pointer;color:var(--cyan)}.clock-grid,.pl
 .verdict-banner.good{border-left-color:var(--mint)}.verdict-banner.warn{border-left-color:var(--amber)}.verdict-banner.bad{border-left-color:var(--red)}
 .digest{word-break:break-all;color:var(--mint);display:block}.commands{overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--muted)}
 #errors:not(:empty){border-left:3px solid var(--red);padding:10px;color:var(--red);white-space:pre-line}footer{margin:18px 0;color:var(--muted);font-size:13px}#activity{margin-left:auto}
+.notes-head{justify-content:space-between}.notes-head h2{margin:0}.tabs{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+.tab{padding:5px 12px;font-size:13px;background:#10171e}.tab[aria-selected=true]{border-color:var(--mint);color:var(--mint)}
+.notes{max-height:460px;overflow:auto;background:#0d151e;border:1px solid var(--border);border-radius:10px;padding:6px 18px 14px;line-height:1.65;overscroll-behavior:contain}
+.notes h3,.notes h4,.notes h5,.notes h6{margin:16px 0 6px;color:var(--cyan)}.notes p,.notes li{max-width:78ch}.notes pre{background:#121c24;border:1px solid var(--border);border-radius:8px;padding:10px 12px;overflow-x:auto;white-space:pre}
+.notes pre.math,.notes code.math{color:var(--mint)}.notes code{background:#18232e;border-radius:4px;padding:1px 5px}.notes pre code{background:none;padding:0}.notes table{width:auto;margin:8px 0}
+.proof{margin-top:12px}.proof strong{display:block}
 @media(max-width:720px){main{padding:16px 10px}.layout,.clock-grid,.planner-grid{grid-template-columns:1fr;gap:12px}.attempts{max-height:180px}section,aside{padding:14px}.chart text{font-size:15px}#activity{margin:0}}
 </style></head>
 <body><main>
@@ -46,6 +52,10 @@ details{margin-top:12px}summary{cursor:pointer;color:var(--cyan)}.clock-grid,.pl
 <div id="metrics" class="metrics"></div><div id="plot"></div><div class="legend"><span class="ember">■ Published 90% band</span><span class="blue">■ Candidate 90% band</span><span>━ Realized close</span><span class="red">● Candidate miss</span></div>
 <p id="comparison" class="muted"></p><details><summary>All assets in this attempt</summary><div id="allassets" class="tablewrap"></div></details>
 <details><summary>Misses and regime diagnostics</summary><div id="diagnostics" class="tablewrap"></div></details></section></div>
+<section id="notes-section"><div class="kicker">MODEL NOTES · PLAIN ENGLISH &amp; THE MATH</div>
+<div class="row notes-head"><h2 id="notes-title">No model notes yet</h2><label class="muted">Model <select id="notes-model"></select></label></div>
+<p id="notes-meta" class="muted"></p><div id="notes-tabs" class="tabs" role="tablist" aria-label="Notes sections"></div>
+<div id="notes" class="notes" tabindex="0" role="tabpanel" aria-labelledby="notes-title"></div></section>
 <section><div class="kicker">04 / LOCAL SHA-256 FORWARD CLOCK</div><h2>Sealed before settlement</h2>
 <div class="controls"><label>Model track <select id="tracks"></select></label><label>Latest issues (end UTC) <select id="issues"></select></label></div>
 <div id="forward"></div></section>
@@ -109,7 +119,7 @@ function renderEval(asset,h){
  if(follow || !choices.some(r=>r.id===selected))selected=choices[0]?.id;
  for(const r of choices){const s=r.assets[asset].summary,b=make('button',null,'attempt');b.setAttribute('aria-pressed',String(r.id===selected));
    b.append(make('strong',r.note||r.model),make('small',`${r.model} · ${r.model_sha256.slice(0,9)}`),make('span',`${s.pass?'PASS':'MISS'} · ${skill(s.vs_band_pct)} · ${pct(s.coverage_pct)}`,s.pass?'mint':'red'));
-   b.onclick=()=>{selected=r.id;follow=r===choices[0];renderEval(asset,h);renderClock(asset,h);renderPlanner(asset,h)};list.append(b)}
+   b.onclick=()=>{selected=r.id;follow=r===choices[0];renderEval(asset,h);renderClock(asset,h);renderNotes(asset,h);renderPlanner(asset,h)};list.append(b)}
  const r=choices.find(r=>r.id===selected);for(const id of ['metrics','plot','diagnostics','allassets'])empty($(id));
  $('comparison').textContent='';$('subtitle').textContent='';
  if(!r){$('title').textContent='No attempt on this asset and horizon yet';list.textContent='Run eval from a terminal or coding agent.';return}
@@ -127,6 +137,60 @@ function renderEval(asset,h){
 }
 function tick(){if(!currentIssue)return;const t=Date.parse(currentIssue.end.replace(' ','T')+'Z')-Date.now(), el=$('countdown');
  if(el)el.textContent=currentIssue.close!=null?'Settled':t>0?`Pending · ${Math.ceil(t/60000)} min to close`:'Closed · awaiting receipt'}
+// Model notes: a small, safe Markdown subset. Every node is built with textContent, never innerHTML.
+const NOTE_TABS=['Plain English','The math'];let notesPick='',notesTab=NOTE_TABS[0];
+const noteStem=key=>key.replace(/_h\d+$/,'').replace(/-[0-9a-f]{12}$/,'');
+function inline(parent,text){const re=/(`[^`]+`|\$[^$\n]+\$|\*\*[^*]+\*\*|\*[^*\n]+\*)/g;let last=0,m;
+ while((m=re.exec(text))){if(m.index>last)parent.append(text.slice(last,m.index));const t=m[0];
+  parent.append(t[0]==='`'?make('code',t.slice(1,-1)):t[0]==='$'?make('code',t.slice(1,-1),'math'):t.startsWith('**')?make('strong',t.slice(2,-2)):make('em',t.slice(1,-1)));last=m.index+t.length}
+ if(last<text.length)parent.append(text.slice(last))}
+function markdown(parent,text){const lines=text.replace(/\r/g,'').split('\n');let i=0,list=null,para=[];
+ const flush=()=>{if(para.length){const p=make('p');inline(p,para.join(' '));parent.append(p);para=[]}};
+ while(i<lines.length){const line=lines[i],trim=line.trim();
+  if(trim.length>4&&trim.startsWith('$$')&&trim.endsWith('$$')){flush();list=null;parent.append(make('pre',trim.slice(2,-2).trim(),'math'));i++;continue}
+  const fence=trim.match(/^(```|\$\$)/);
+  if(fence){flush();list=null;const body=[];i++;while(i<lines.length&&!lines[i].trim().startsWith(fence[1])){body.push(lines[i]);i++}
+   parent.append(make('pre',body.join('\n'),fence[1]==='$$'?'math':null));i++;continue}
+  const head=line.match(/^(#{1,4})\s+(.*)$/);
+  if(head){flush();list=null;const e=make('h'+(head[1].length+2));inline(e,head[2]);parent.append(e);i++;continue}
+  if(trim.startsWith('|')){flush();list=null;const rows=[];while(i<lines.length&&lines[i].trim().startsWith('|')){rows.push(lines[i].trim());i++}
+   const table=make('table'),wrap=make('div',null,'tablewrap');rows.filter(r=>!/^\|?\s*:?-{2,}/.test(r)).forEach((r,j)=>{const tr=make('tr');
+    r.replace(/^\||\|$/g,'').split('|').forEach(c=>{const td=make(j?'td':'th');inline(td,c.trim());tr.append(td)});table.append(tr)});
+   wrap.append(table);parent.append(wrap);continue}
+  const item=line.match(/^\s*([-*]|\d+\.)\s+(.*)$/);
+  if(item){flush();const kind=/\d/.test(item[1])?'OL':'UL';if(!list||list.tagName!==kind){list=make(kind.toLowerCase());parent.append(list)}
+   const li=make('li');inline(li,item[2]);list.append(li);i++;continue}
+  if(!trim){flush();list=null;i++;continue}
+  list=null;para.push(trim);i++}
+ flush()}
+function noteSections(text){const out={};let cur=null;for(const line of text.replace(/\r/g,'').split('\n')){
+  if(line.startsWith('## ')){cur=line.slice(3).replace(/#+\s*$/,'').trim();out[cur]=[]}else if(cur!==null)out[cur].push(line)}
+ return Object.fromEntries(Object.entries(out).map(([k,v])=>[k,v.join('\n').trim()]))}
+function noteFor(key){const notes=state.notes||{};if(!key)return [null,false];if(notes[key])return [key,false];
+ const same=Object.keys(notes).filter(k=>noteStem(k)===noteStem(key)).sort((a,b)=>notes[b].updated_ns-notes[a].updated_ns);
+ return same.length?[same[0],true]:[null,false]}
+function renderNotes(asset,h){
+ const r=state.runs.find(r=>r.id===selected),track=$('tracks').value;
+ const auto=r&&r.assets[asset]&&r.horizon===h?`${r.model}-${r.model_sha256.slice(0,12)}`:track?track.replace(/_h\d+$/,''):'';
+ const keys=Object.keys(state.notes||{}).sort(),sel=$('notes-model');
+ pick(sel,[['','Follow the selected attempt or track'],...keys.map(k=>[k,k])],notesPick);
+ const [key,other]=notesPick?[notesPick,false]:noteFor(auto),box=$('notes'),tabs=$('notes-tabs');empty(box);empty(tabs);
+ if(!key){$('notes-title').textContent=auto?`No notes for ${noteStem(auto)}`:'No model notes yet';
+  $('notes-meta').textContent=`Give each model a ${auto?noteStem(auto):'name'}.md beside its .py with "## Plain English" and "## The math"; eval and forward pin it to that exact version. Check it with: python priceranger_lab.py notes --model ${auto?noteStem(auto):'my_model'}.py`;return}
+ const text=state.notes[key].text,sections=noteSections(text);
+ $('notes-title').textContent=noteStem(key);
+ const sha=(key.match(/-([0-9a-f]{12})$/)||[])[1];
+ const versioned=/-[0-9a-f]{12}$/.test(auto.replace(/_h\d+$/,''));
+ $('notes-meta').textContent=other&&!versioned?`This track did not record its model version; showing the notes pinned to ${sha}….`
+  :other?`Written for a different version of this model (${sha||'version not recorded'}); the code behind the selected evidence has no notes of its own.`
+  :sha?`Pinned to model file SHA-256 ${sha}… when eval or forward ran. Readable by people and by coding LLMs.`:'Model version not recorded for this track.';
+ const names=[...NOTE_TABS.filter(n=>Object.keys(sections).some(k=>k.toLowerCase()===n.toLowerCase())),'Whole file'];
+ if(!names.includes(notesTab))notesTab=names[0];
+ for(const name of names){const b=make('button',name,'tab');b.setAttribute('role','tab');b.setAttribute('aria-selected',String(name===notesTab));
+  b.onclick=()=>{notesTab=name;renderNotes(asset,h)};tabs.append(b)}
+ const section=Object.entries(sections).find(([k])=>k.toLowerCase()===notesTab.toLowerCase());
+ markdown(box,notesTab==='Whole file'||!section?text:section[1]);box.scrollTop=0;
+}
 function renderClock(asset,h){
  const tracks=state.clocks.filter(c=>c.asset===asset&&c.horizon===h);const sel=$('tracks'),iss=$('issues'),box=$('forward');empty(box);
  const prevTrack=sel.value,prevIssue=iss.value,r=state.runs.find(r=>r.id===selected);
@@ -140,6 +204,14 @@ function renderClock(asset,h){
  const status=make('strong',null,'mint');status.id='countdown';left.append(status,make('p',`Issued ${issue.issued} · ${issue.backend||'model'}`,'muted'),make('code',issue.hash,'digest'));
  left.append(make('p',`${c.sealed} seals · ${c.settled} settled · ${c.graded} non-overlapping grades · coverage ${pct(c.coverage_pct)} · vs band ${skill(c.vs_band_pct)}`));
  left.append(make('small',`Published ${issue.published.map(price).join(' – ')} · candidate ${issue.candidate.map(price).join(' – ')} · outcome ${price(issue.close)}`));
+ const t=(state.tracks||{})[c.model];
+ if(t){const proof=make('div',null,'proof'),ready=t.t!=null&&t.days>=10&&t.t>=2;
+  proof.append(make('strong',`Whole track · ${t.assets} assets · ${t.graded} graded · vs band ${skill(t.vs_band_pct)} · coverage ${pct(t.coverage_pct)}`,ready?'mint':null));
+  proof.append(make('p',t.t==null?`${t.days} settled day${t.days===1?'':'s'} so far. The day-level test needs at least 3.`
+   :`Better than the published band on ${t.days_better} of ${t.days} UTC days · mean ${skill(t.mean_daily_pct)} a day · day-level t = ${t.t.toFixed(2)}. `+
+   (ready?'That clears the usual bar (t ≥ 2 over 10+ days) for forward evidence.':'Not yet forward evidence: the usual bar is t ≥ 2 over 10+ days.'),'muted'));
+  proof.append(make('small','Each day counts once, so a burst of hours cannot pass for many wins. The test cannot see how many other models you tried before this one: count your attempts.'));
+  left.append(proof)}
  grid.append(left,plot);box.append(grid);chart(plot,[{published:[issue.anchor,issue.anchor],candidate:[issue.anchor,issue.anchor],close:issue.anchor},issue],true);tick();
  box.append(make('small','Local checksum and settlement link verified. The shaded cone illustrates the sealed bounds, not a predicted price path.'));
 }
@@ -337,10 +409,11 @@ function render(){
  if(!initialized&&latest){$('horizon').value=String(latest.horizon);initialized=true}
  const names=[...new Set([...known,...(state.connection.assets||[])])],el=$('asset');pick(el,names.map(s=>[s,s]),el.value||first);
  $('scope').textContent=`${state.runs.length} saved attempts · ${known.length} assets with local evidence`;
- const h=Number($('horizon').value);renderEval(el.value,h);renderClock(el.value,h);renderPlanner(el.value,h);
+ const h=Number($('horizon').value);renderEval(el.value,h);renderClock(el.value,h);renderNotes(el.value,h);renderPlanner(el.value,h);
 }
 for(const id of ['asset','horizon'])$(id).onchange=()=>{follow=true;render()};
-for(const id of ['tracks','issues'])$(id).onchange=()=>{const a=$('asset').value,h=Number($('horizon').value);renderClock(a,h);renderPlanner(a,h)};
+for(const id of ['tracks','issues'])$(id).onchange=()=>{const a=$('asset').value,h=Number($('horizon').value);renderClock(a,h);renderNotes(a,h);renderPlanner(a,h)};
+$('notes-model').onchange=()=>{notesPick=$('notes-model').value;renderNotes($('asset').value,Number($('horizon').value))};
 for(const id of ['plan-side','plan-roi','plan-entry','plan-stop','plan-cost','plan-dd']){const el=$(id);el.onchange=el.oninput=()=>renderPlanner($('asset').value,Number($('horizon').value));}
 let generation=0;async function refresh(){const g=++generation;try{const response=await fetch('state',{cache:'no-store'});if(!response.ok)throw Error(`HTTP ${response.status}`);
  const next=await response.json();if(g===generation){if(next.loading){$('stream').textContent=`${next.loading}…`;return}if(next.error){$('errors').textContent=next.error;$('stream').textContent='Read failed · last view stale';return}

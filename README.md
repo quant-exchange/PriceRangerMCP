@@ -130,6 +130,15 @@ def predict_live(receipts_payload, live_anchor, live_band_lo, live_band_hi, targ
 Look at [`lab_volatility.py`](lab_volatility.py) (18 lines) and [`lab_quantile.py`](lab_quantile.py)
 (47 lines) for complete, working examples.
 
+Every model also ships a notes file beside it, `my_first_model.md`, with two sections:
+**`## Plain English`** (what it does, why it might work, where it should fail, no formulas) and
+**`## The math`** (inputs and their timing, target, estimator, calibration, assumptions, in LaTeX).
+`eval` and `forward` pin the notes to the exact model version, and the Lab shows them beside the
+evidence in a scrolling panel, one tab per section. They are written for two readers: a person
+learning why a model works, and the next coding LLM that has to improve it. See
+[`lab_volatility.md`](lab_volatility.md) and [`lab_quantile.md`](lab_quantile.md), and check yours with
+`python priceranger_lab.py notes --model my_first_model.py`.
+
 ### 2. Hand the Harness to Any Coding LLM
 
 Open [`LLM_PROMPT.md`](LLM_PROMPT.md) and paste the prompt straight into **GitHub Copilot, Claude
@@ -308,9 +317,10 @@ python priceranger_band_check.py --assets BTC,ETH,SOL,NVDA,SPY
 
 | File | Purpose | Token / LLM Needed? |
 |---|---|---|
-| `priceranger_lab.py` | **Model Lab** local web server + CLI (`serve`, `connect`, `note`, `eval`, `forward`, `settle`) | Optional (`--demo` needs none) |
+| `priceranger_lab.py` | **Model Lab** local web server + CLI (`serve`, `connect`, `note`, `notes`, `eval`, `forward`, `settle`) | Optional (`--demo` needs none) |
 | `lab_ui.html` & `pricerangerai-wordmark.png` | Self-contained dark Model Lab dashboard (loopback-only, zero external calls) | None |
 | `lab_volatility.py` & `lab_quantile.py` | Two portable starter range models for Model Lab (`predict_live` contract) | None |
+| `lab_volatility.md` & `lab_quantile.md` | Their model notes: plain English and the math, shown in the Lab | None |
 | `starter_forward_timer.py` | SHA-256 write-once forward clock used by Model Lab and standalone runs | Token for live seals |
 | `LLM_PROMPT.md` | Copy-paste prompt, leakage rules, and file contract for any coding LLM | None |
 | `.vscode/tasks.json` | One-click VS Code tasks for the synthetic demo and member workspace | None |
