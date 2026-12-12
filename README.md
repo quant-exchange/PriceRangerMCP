@@ -55,8 +55,8 @@ python priceranger_lab.py serve --demo --open
 
 ## Run the Lab in Docker (Everything in One Image)
 
-One image holds the Lab, its examples, the starter models and band grader (fetched from
-`priceranger.ai/downloads` at build time), and a Python research stack: NumPy, pandas, SciPy,
+One image holds everything in this repository (the Lab, its examples, the starter models and the band
+grader) and a Python research stack: NumPy, pandas, SciPy,
 scikit-learn, XGBoost, LightGBM, PyTorch (CPU), statsmodels, arch, matplotlib and JupyterLab. You need
 only Docker. Your token is passed in at run time and never stored in the image; the dashboard is published
 on your machine's `127.0.0.1` only.
@@ -98,8 +98,8 @@ no command to list them.
 
 **Updates:**
 
-- **Clone:** `git pull`, then `LAB_REFRESH=$(date +%s) docker compose build`. That also fetches the latest
-  starter downloads; the research stack is reinstalled only when its requirements change.
+- **Clone:** `git pull`, then `docker compose build`. The research stack is reinstalled only when its
+  requirements change.
 - **No clone:** run the same `docker build ... .git#main` command again. The next command you run refreshes
   the Lab's own files in your volume and keeps the previous copy of every file that changed in
   `.lab-backup/`. Your own models and data are never touched.
@@ -417,24 +417,20 @@ The `api_key_env` field is an environment-variable name, never a secret key. Pro
 incur charges; Model Lab, `priceranger_mcp_quickstart.py`, and `priceranger_mcp_tool_eval.py` do
 not require an LLM API key.
 
-## 4. Standalone Starter Models & Band Grader (Site Downloads)
+## 4. Standalone Starter Models & Band Grader
 
 Prefer standalone CLI scripts outside Model Lab? The starter boosted tree, pure-NumPy neural net,
-and independent band grader are hosted directly at
-[priceranger.ai/get-started](https://priceranger.ai/get-started) and
-`https://priceranger.ai/downloads/` (same personal token):
+and independent band grader are in this repository, with a walkthrough at
+[priceranger.ai/get-started](https://priceranger.ai/get-started). They use the same personal token:
 
 ```bash
 # 1. Standalone walk-forward tree & neural baselines (1H or --horizon 4)
 python -m pip install numpy xgboost
-curl -sLO https://priceranger.ai/downloads/starter_tree_model.py
-curl -sLO https://priceranger.ai/downloads/starter_neural_model.py
 python starter_tree_model.py --assets BTC,ETH,SOL --horizon 4
 python starter_neural_model.py --assets BTC,ETH,SOL --horizon 4
 
 # 2. Grade PriceRanger's published 90% band yourself vs EWMA, GARCH(1,1) & diurnal EWMA
 python -m pip install "matplotlib>=3.5,<4" tzdata   # tzdata needed on Windows only
-curl -sLO https://priceranger.ai/downloads/priceranger_band_check.py
 python priceranger_band_check.py --assets BTC,ETH,SOL,NVDA,SPY
 ```
 
@@ -449,15 +445,17 @@ python priceranger_band_check.py --assets BTC,ETH,SOL,NVDA,SPY
 | `lab_volatility.py` & `lab_quantile.py` | Two portable starter range models for Model Lab (`predict_live` contract) | None |
 | `lab_trend_trade.py` | A range model that also returns a trade, to show the strategy clock (not an edge) | None |
 | `lab_volatility.md`, `lab_quantile.md` & `lab_trend_trade.md` | Their model notes: plain English and the math, shown in the Lab | None |
+| `starter_tree_model.py` & `starter_neural_model.py` | Standalone walk-forward baselines: a boosted quantile tree (XGBoost or scikit-learn) and a pure-NumPy neural net, 1H or 4H | Token |
+| `priceranger_band_check.py` | Grades PriceRanger's published 90% band against EWMA, GARCH(1,1) and a time-of-day EWMA: the same script our server runs for the public scorecard | Token |
 | `starter_forward_timer.py` | SHA-256 write-once forward clock (bands and trades) used by Model Lab and standalone runs | Token for live seals |
-| `Dockerfile`, `docker-compose.yml` & `docker-entrypoint.sh` | One image with the Lab, the starter downloads and the research stack (see "Run the Lab in Docker") | Token at run time for live data |
+| `Dockerfile`, `docker-compose.yml` & `docker-entrypoint.sh` | One image with the Lab, the starter models and the research stack (see "Run the Lab in Docker") | Token at run time for live data |
 | `requirements-lab.txt` | The research stack the image ships (NumPy, pandas, SciPy, scikit-learn, XGBoost, LightGBM, statsmodels, arch, JupyterLab) | None |
 | `LLM_PROMPT.md` | Copy-paste prompt, leakage rules, and file contract for any coding LLM | None |
 | `.vscode/tasks.json` | One-click VS Code tasks for the synthetic demo and member workspace | None |
 | `priceranger_mcp_quickstart.py` | One-call MCP research brief for bots & scripts | Token · No LLM |
 | `priceranger_mcp_tool_eval.py` | Deterministic 13-tool MCP contract sweep | Token · No LLM |
 | `priceranger_mcp_eval.py` | Autonomous LangGraph LLM grader over MCP | Token · OpenAI/Anthropic key |
-| `test_lab.py` & `test_examples.py` | Offline synthetic regression test suites | None |
+| `test_lab.py`, `test_examples.py`, `test_starter_kit.py` & `test_band_check.py` | Offline synthetic regression test suites | None |
 | `.github/workflows/` | CI: tests with coverage, CodeQL, `pip-audit` and the OpenSSF Scorecard (see "Security and Supply Chain") | None |
 | `SECURITY.md` | How to report a vulnerability privately, and what is checked on every commit | None |
 

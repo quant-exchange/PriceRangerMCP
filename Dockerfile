@@ -27,17 +27,9 @@ RUN pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.5,<3"
 COPY requirements.txt requirements-lab.txt /tmp/requirements/
 RUN pip install -r /tmp/requirements/requirements-lab.txt -r /tmp/requirements/requirements.txt
 
-# The Lab as shipped. The entrypoint copies it into an empty /workspace on first run; a mounted clone keeps its own.
+# The Lab as shipped, starter models and band grader included. The entrypoint copies it into an empty /workspace
+# on first run; a mounted clone keeps its own.
 COPY . /opt/priceranger-lab
-# The standalone starter models and band grader are public downloads on priceranger.ai rather than repository files:
-# fetch any the build context lacks. Change LAB_REFRESH to fetch the latest without reinstalling the stack above.
-ARG LAB_DOWNLOADS=https://priceranger.ai/downloads
-ARG LAB_REFRESH=0
-RUN cd /opt/priceranger-lab && python -c "import pathlib, sys, urllib.request; \
-[pathlib.Path(n).write_bytes(urllib.request.urlopen(sys.argv[1] + '/' + n, timeout=60).read()) \
- for n in ('starter_tree_model.py', 'starter_neural_model.py', 'priceranger_band_check.py') \
- if not pathlib.Path(n).exists()]" "$LAB_DOWNLOADS" \
-    && ls starter_tree_model.py starter_neural_model.py priceranger_band_check.py
 # A fingerprint of the shipped files: a workspace this image seeded is refreshed when a newer image starts.
 # Any user id works (compose runs as yours, so files in a mounted clone stay yours).
 RUN cd /opt/priceranger-lab && find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16 > .lab-build \
