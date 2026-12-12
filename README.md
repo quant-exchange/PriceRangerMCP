@@ -16,7 +16,7 @@ code stays private on your machine.
 
 | Piece | What It Is | Needs a Token? |
 |---|---|---|
-| **1. Model Lab Harness** *(Start Here)* | Open-source local web app + CLI (`priceranger_lab.py`) that grades your models against a 90% price band, tests buy/sell ROI goals & limit-order cancel rules, and seals forecasts and trades on a SHA-256 forward clock. | **No** for `--demo` mock data · **Yes** for 72 live markets |
+| **1. Model Lab Harness** *(Start Here)* | Open-source local web app + CLI (`priceranger_lab.py`) that grades your models against a 90% price band, explains every model in plain English and mathematics, tests buy/sell ROI goals & limit-order cancel rules, and seals forecasts and trades on a SHA-256 forward clock. | **No** for `--demo` mock data · **Yes** for 72 live markets |
 | **2. REST API** (`/api/band-receipts`) | 90 days of settled 1H & 4H band receipts (`anchor_close`, `band90_lo/hi`, `ewma90_lo/hi`, `realized_close`) plus every traded hourly bar's open, high, low, close and volume (`ohlcv`) for strict, leak-free walk-forward testing across 72 assets (US stocks, ETF, crypto, metals). | Member token (`PRICERANGER_TOKEN`) |
 | **3. MCP Server** (`https://priceranger.ai/mcp`) | 13 read-only Model Context Protocol tools streaming live `+1H..+4H` calibrated ranges, price ladders, touch/fill odds, and agent briefs directly into trading bots and AI agents. | Member token (`PRICERANGER_MCP_TOKEN`) |
 
@@ -43,6 +43,29 @@ python priceranger_lab.py serve --demo --open
 > It launches the real app with three bundled models (`lab_volatility.py`, `lab_quantile.py` and the
 > trading example `lab_trend_trade.py`) on simulated 1H and 4H data so you can click through every
 > panel immediately.
+
+---
+
+## Learn Why It Works: Every Model Explains Itself
+
+![A model's notes in the Lab: plain English on the left, the same model as mathematics on the right](docs/img/model_lab_notes_explained.webp)
+
+Model Lab is a classroom as much as a test bench. Every model ships a notes file with two sections:
+**Plain English** (what it does, why it might work, and where it should fail) and **The math** (the
+inputs and their timing, the estimator, the formula, and the assumptions to test). The Lab pins the
+notes to the exact model version behind the evidence and shows them beside it, with the formulas drawn
+as readable math and the raw source one tab away.
+
+They are written for two readers:
+
+- **A person learning** how a forecasting model really works, from the intuition to the formula, next
+  to the evidence of whether it held.
+- **The next coding LLM** that has to improve the model, which reads exactly what the last version
+  assumed instead of guessing.
+
+Worked examples: [`lab_volatility.md`](lab_volatility.md) (a 24-hour volatility range and how it is
+graded), [`lab_quantile.md`](lab_quantile.md) (regime quantiles) and [`lab_trend_trade.md`](lab_trend_trade.md)
+(a high-low range plus a trade).
 
 ---
 
@@ -170,9 +193,8 @@ open, high, low, close and volume (`ohlcv_columns`); `bars` keeps the closes onl
 
 Every model also ships a notes file beside it, `my_first_model.md`, with two sections:
 **`## Plain English`** (what it does, why it might work, where it should fail, no formulas) and
-**`## The math`** (inputs and their timing, target, estimator, calibration, assumptions, in LaTeX).
-![Model Lab notes: plain English and the math, pinned to the model version](docs/img/model_lab_notes.webp)
-
+**`## The math`** (inputs and their timing, target, estimator, calibration, assumptions, in LaTeX;
+see [Learn Why It Works](#learn-why-it-works-every-model-explains-itself) above).
 `eval` and `forward` pin the notes to the exact model version, and the Lab shows them beside the
 evidence in a scrolling panel, one tab per section, with the LaTeX drawn as readable math (hover a
 formula for its source) and a third tab holding the raw file. They are written for two readers: a person
