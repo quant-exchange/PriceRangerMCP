@@ -1,5 +1,11 @@
 <img width="1944" height="432" alt="PriceRangerAI MCP" src="https://github.com/user-attachments/assets/1fcc8976-219b-47f0-8d53-c28d76a65761" />
 
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/quant-exchange/PriceRangerMCP/badge)](https://scorecard.dev/viewer/?uri=github.com/quant-exchange/PriceRangerMCP)
+[![CodeQL](https://github.com/quant-exchange/PriceRangerMCP/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/quant-exchange/PriceRangerMCP/actions/workflows/codeql.yml)
+[![Dependency audit](https://github.com/quant-exchange/PriceRangerMCP/actions/workflows/dependency-audit.yml/badge.svg?branch=main)](https://github.com/quant-exchange/PriceRangerMCP/actions/workflows/dependency-audit.yml)
+[![Tests](https://github.com/quant-exchange/PriceRangerMCP/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/quant-exchange/PriceRangerMCP/actions/workflows/tests.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 > [!WARNING]
 > **Live data access is invite-only for now.** The Open R&D period has ended while we transition
 > to a paid subscription with a trial. **You can run the entire Model Lab harness locally right now
@@ -451,6 +457,8 @@ python priceranger_band_check.py --assets BTC,ETH,SOL,NVDA,SPY
 | `priceranger_mcp_tool_eval.py` | Deterministic 13-tool MCP contract sweep | Token · No LLM |
 | `priceranger_mcp_eval.py` | Autonomous LangGraph LLM grader over MCP | Token · OpenAI/Anthropic key |
 | `test_lab.py` & `test_examples.py` | Offline synthetic regression test suites | None |
+| `.github/workflows/` | CI: tests with coverage, CodeQL, `pip-audit` and the OpenSSF Scorecard (see "Security and Supply Chain") | None |
+| `SECURITY.md` | How to report a vulnerability privately, and what is checked on every commit | None |
 
 ---
 
@@ -493,3 +501,26 @@ python -m unittest discover -s . -p 'test_*.py' -v
 
 All tests run offline on synthetic fixtures: covering causal replay cutoffs, paired EWMA scoring,
 local SHA-256 tamper detection, Model Lab UI serving, and all 13 MCP contract checks.
+
+The Tests workflow runs the same suite on Python 3.10, 3.12 and 3.13 for every push and pull request,
+with branch coverage that also follows the Lab's own subprocesses. To see the same report locally:
+
+```bash
+pip install coverage
+python -m coverage run -m unittest && python -m coverage combine -q && python -m coverage report
+```
+
+## Security and Supply Chain
+
+The badges at the top are live and link to their evidence:
+
+| Badge | What it checks |
+|---|---|
+| **OpenSSF Scorecard** | An automated, public grade of this repository's practices (pinned dependencies, token permissions, static analysis, branch rules, security policy and more), re-run weekly and on every push. It scores practices, it is not an audit. |
+| **CodeQL** | GitHub's static analysis over the Python code and the workflow files, on every push, every pull request and weekly. Findings land in the Security tab. |
+| **Dependency audit** | `pip-audit` (PyPA) checks `requirements.txt` and `requirements-lab.txt` against known vulnerabilities on every push and daily. |
+| **Tests** | The offline suite above on three Python versions, with a coverage report in each run's summary. |
+
+Dependabot also alerts on vulnerable dependencies and proposes updates, secret scanning blocks committed
+keys, and every workflow action is pinned to a commit SHA. To report a vulnerability, see
+[SECURITY.md](SECURITY.md).

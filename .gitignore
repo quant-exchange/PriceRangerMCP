@@ -14,3 +14,9 @@ starter_neural_model.py
 priceranger_band_check.py
 .lab-managed
 .lab-backup/
+
+# Coverage output (see .coveragerc and the Tests workflow).
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
