@@ -7,3 +7,10 @@ __pycache__/
 lab_runs/
 forward_ledger/
 private_models/
+
+# Site downloads the Docker image copies into a mounted clone (priceranger.ai/downloads).
+starter_tree_model.py
+starter_neural_model.py
+priceranger_band_check.py
+.lab-managed
+.lab-backup/

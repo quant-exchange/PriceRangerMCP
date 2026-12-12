@@ -46,6 +46,59 @@ python priceranger_lab.py serve --demo --open
 
 ---
 
+## Run the Lab in Docker (Everything in One Image)
+
+One image holds the Lab, its examples, the starter models and band grader (fetched from
+`priceranger.ai/downloads` at build time), and a Python research stack: NumPy, pandas, SciPy,
+scikit-learn, XGBoost, LightGBM, PyTorch (CPU), statsmodels, arch, matplotlib and JupyterLab. You need
+only Docker. Your token is passed in at run time and never stored in the image; the dashboard is published
+on your machine's `127.0.0.1` only.
+
+**From a clone, with docker compose** (recommended: edit models in this folder with your own editor):
+
+```bash
+git clone https://github.com/quant-exchange/PriceRangerMCP.git && cd PriceRangerMCP
+docker compose build                                   # a few minutes the first time
+docker compose run --rm --service-ports lab demo       # offline demo: open the printed URL
+
+cp env.example .env                                    # paste your member token: PRICERANGER_MCP_TOKEN=...
+docker compose run --rm lab connect                    # checks REST and MCP with your token
+docker compose up lab                                  # your member dashboard: open the printed URL
+docker compose run --rm lab eval --model lab_quantile.py --assets BTC,ETH --horizon 4 --end YYYY-MM-DD --note "Regime quantiles"
+docker compose run --rm lab forward --model lab_quantile.py --assets BTC,ETH --horizon 4
+docker compose run --rm lab proof                      # every track's forward proof and the attempt count
+docker compose run --rm --service-ports lab notebook   # JupyterLab with the same stack, on port 8888
+```
+
+The folder is mounted at `/workspace`, so `lab_runs/` and `forward_ledger/` (your private forecasts,
+gitignored) are written here. The container runs as user 1000; set `LAB_UID` and `LAB_GID` in `.env` if
+your user id differs.
+
+**Straight from GitHub, no clone** (your work stays in a Docker volume):
+
+```bash
+docker build -t priceranger-lab https://github.com/quant-exchange/PriceRangerMCP.git#main
+docker run --rm -it -p 127.0.0.1:8765:8765 priceranger-lab demo
+
+export PRICERANGER_TOKEN="paste_your_member_token_here"
+docker run --rm -e PRICERANGER_TOKEN -v priceranger-lab:/workspace priceranger-lab connect
+docker run --rm -it -e PRICERANGER_TOKEN -v priceranger-lab:/workspace -p 127.0.0.1:8765:8765 priceranger-lab serve
+```
+
+**Commands:** `demo`, `serve`, `connect`, `eval`, `forward`, `settle`, `proof`, `notes`, `note`, `timer`,
+`tree`, `neural`, `band-check`, `quickstart`, `notebook`, `test`, `versions` and `shell`. Run the image with
+no command to list them.
+
+**Updates:**
+
+- **Clone:** `git pull`, then `LAB_REFRESH=$(date +%s) docker compose build`. That also fetches the latest
+  starter downloads; the research stack is reinstalled only when its requirements change.
+- **No clone:** run the same `docker build ... .git#main` command again. The next command you run refreshes
+  the Lab's own files in your volume and keeps the previous copy of every file that changed in
+  `.lab-backup/`. Your own models and data are never touched.
+
+---
+
 ## Learn Why It Works: Every Model Explains Itself
 
 ![A model's notes in the Lab: plain English on the left, the same model as mathematics on the right](docs/img/model_lab_notes_explained.webp)
@@ -390,6 +443,8 @@ python priceranger_band_check.py --assets BTC,ETH,SOL,NVDA,SPY
 | `lab_trend_trade.py` | A range model that also returns a trade, to show the strategy clock (not an edge) | None |
 | `lab_volatility.md`, `lab_quantile.md` & `lab_trend_trade.md` | Their model notes: plain English and the math, shown in the Lab | None |
 | `starter_forward_timer.py` | SHA-256 write-once forward clock (bands and trades) used by Model Lab and standalone runs | Token for live seals |
+| `Dockerfile`, `docker-compose.yml` & `docker-entrypoint.sh` | One image with the Lab, the starter downloads and the research stack (see "Run the Lab in Docker") | Token at run time for live data |
+| `requirements-lab.txt` | The research stack the image ships (NumPy, pandas, SciPy, scikit-learn, XGBoost, LightGBM, statsmodels, arch, JupyterLab) | None |
 | `LLM_PROMPT.md` | Copy-paste prompt, leakage rules, and file contract for any coding LLM | None |
 | `.vscode/tasks.json` | One-click VS Code tasks for the synthetic demo and member workspace | None |
 | `priceranger_mcp_quickstart.py` | One-call MCP research brief for bots & scripts | Token · No LLM |

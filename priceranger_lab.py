@@ -731,7 +731,7 @@ def serve(args, demo=False):
         request_queue_size = 64
         daemon_threads = True    # open event streams must not hold up shutdown
 
-    with Server(('127.0.0.1', args.port), Handler) as server:
+    with Server((getattr(args, 'bind', '127.0.0.1'), args.port), Handler) as server:
         url = f'http://127.0.0.1:{server.server_port}{base}'
         print(f'PriceRanger Model Lab ready: {url}', flush=True)
         threading.Thread(target=watch, daemon=True).start()
@@ -812,6 +812,9 @@ def main(argv=None):
             p.add_argument('--port', type=int, default=8765)
             p.add_argument('--demo', action='store_true', help='Offline synthetic workspace (ignores both directory flags)')
             p.add_argument('--open', action='store_true', help='Open the local browser')
+            p.add_argument('--bind', default='127.0.0.1',
+                           help='Interface to listen on. Keep 127.0.0.1; in a container use 0.0.0.0 and publish the port '
+                                "on the host's 127.0.0.1 only (the Docker image does)")
         if name in ('eval', 'forward', 'notes'):
             p.add_argument('--model', type=Path, required=True)
         if name in ('eval', 'forward', 'settle'):
