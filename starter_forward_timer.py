@@ -13,6 +13,9 @@ How the clock works:
   4. Automatically settles past sealed predictions once their realized closes
      appear in ``/api/band-receipts/<ASSET>`` and prints your forward scorecard
      against the published persistence band and the 88-92% coverage gate.
+  5. If the model also returns a ``trade`` (long/short/flat, optional limit
+     entry, take-profit and stop), seals it with the band and settles it after
+     costs on the hourly bars that open after the seal (``ohlcv`` in the receipts).
 
 Usage:
     export PRICERANGER_TOKEN="pr_..."
@@ -28,6 +31,7 @@ import asyncio
 import hashlib
 import importlib.util
 import json
+import math
 import os
 import statistics
 import sys
@@ -43,6 +47,15 @@ TOKEN_ENV_VARS = ('PRICERANGER_TOKEN', 'PRICERANGER_API_TOKEN', 'PRICERANGER_MCP
 FMT = '%Y-%m-%d %H:%M:%S'
 ALPHA = 0.10
 CUTOFF_BUFFER_SECONDS = 60
+TRADE_SIDES = ('long', 'short', 'flat')
+OHLCV_COLUMNS = ['bar_utc', 'open', 'high', 'low', 'close', 'volume']
+# Cost per side when none is chosen: a retail taker fee on crypto, about half a spread on stocks and metals.
+DEFAULT_FEE_BPS = {'crypto': 25.0}
+OTHER_FEE_BPS = 2.0
+
+
+def default_fee_bps(asset_class: str | None) -> float:
+    return DEFAULT_FEE_BPS.get(asset_class or '', OTHER_FEE_BPS)
 
 
 def utc_now() -> datetime:
@@ -75,6 +88,87 @@ def verify_sealed(path: Path) -> dict:
 def interval_score(lo: float, hi: float, y: float, anchor: float) -> float:
     miss = (lo - y) if y < lo else (y - hi) if y > hi else 0.0
     return ((hi - lo) + (2.0 / ALPHA) * miss) / anchor * 100.0
+
+
+def check_trade(trade, anchor: float) -> dict:
+    """The optional order a model returns beside its band, normalised. Raises ValueError for an invalid order.
+
+    {'side': 'long' | 'short' | 'flat', 'entry': limit price or None for market,
+     'take_profit': price or None, 'stop': price or None}
+    """
+    if not isinstance(trade, dict) or trade.get('side') not in TRADE_SIDES:
+        raise ValueError(f'trade must be a dict with side in {TRADE_SIDES}')
+    out = {'side': trade['side']}
+    if out['side'] == 'flat':
+        return out
+    for key in ('entry', 'take_profit', 'stop'):
+        value = trade.get(key)
+        if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))
+                                  or not math.isfinite(value) or value <= 0):
+            raise ValueError(f'trade {key} must be a positive finite price or None')
+        out[key] = None if value is None else float(value)
+    sign, ref = (1 if out['side'] == 'long' else -1), out['entry'] or float(anchor)
+    if out['take_profit'] is not None and sign * (out['take_profit'] - ref) <= 0:
+        raise ValueError('trade take_profit must be on the profit side of the entry')
+    if out['stop'] is not None and sign * (ref - out['stop']) <= 0:
+        raise ValueError('trade stop must be on the loss side of the entry')
+    return out
+
+
+def settle_trade(trade: dict, ohlcv: list, decided_at: datetime, hold_bars: int, fee_bps: float) -> dict | None:
+    """Settle one order on the first `hold_bars` traded hourly bars that open after it was decided; None until
+    they have all settled, or when the payload no longer reaches back to the decision.
+
+    A market order fills at the first of those bars' open; a limit fills when a bar trades through it, at the
+    open if the bar opens beyond it. A bar that opens through the stop or take-profit exits at its open. When one
+    bar touches both, the stop counts. A take-profit cannot fill in a bar where a limit entry filled after the
+    open, because the order of prices inside that bar is unknown. Otherwise the position exits at the last bar's
+    close.
+    """
+    if trade['side'] == 'flat':
+        return {'side': 'flat', 'filled': False, 'exit_reason': 'flat', 'gross_bps': 0.0, 'net_bps': 0.0,
+                'fee_bps_per_side': fee_bps}
+    # Receipts hold a rolling window: once the bars right after the decision have aged out, the first bar left is
+    # not the order's bar.
+    if not ohlcv or parse_utc(ohlcv[0][0]) > decided_at:
+        return None
+    window = [b for b in ohlcv if parse_utc(b[0]) > decided_at][:hold_bars]
+    if len(window) < hold_bars:
+        return None
+    sign = 1 if trade['side'] == 'long' else -1
+    limit, tp, stop = trade.get('entry'), trade.get('take_profit'), trade.get('stop')
+    entry = exit_price = entry_bar = exit_bar = None
+    reason = 'unfilled'
+    for stamp, o, h, low, _c, *_ in window:
+        favourable, adverse = (h, low) if sign > 0 else (low, h)
+        whole_bar = entry is not None
+        if entry is None:
+            if limit is None:
+                entry, whole_bar = o, True
+            elif sign * (adverse - limit) <= 0:
+                whole_bar = sign * (o - limit) <= 0
+                entry = o if whole_bar else limit
+            else:
+                continue
+            entry_bar = stamp
+        if stop is not None and whole_bar and sign * (o - stop) <= 0:
+            exit_price, reason = o, 'stop'
+        elif tp is not None and whole_bar and sign * (o - tp) >= 0:
+            exit_price, reason = o, 'take_profit'
+        elif stop is not None and sign * (adverse - stop) <= 0:
+            exit_price, reason = stop, 'stop'
+        elif tp is not None and whole_bar and sign * (favourable - tp) >= 0:
+            exit_price, reason = tp, 'take_profit'
+        if exit_price is not None:
+            exit_bar = stamp
+            break
+    if entry is not None and exit_price is None:
+        exit_price, reason, exit_bar = window[-1][4], 'time', window[-1][0]
+    gross = 0.0 if entry is None else sign * (exit_price / entry - 1.0) * 1e4
+    return {'side': trade['side'], 'filled': entry is not None, 'entry_bar_utc': entry_bar or window[0][0],
+            'entry_price': entry, 'exit_bar_utc': exit_bar, 'exit_price': exit_price, 'exit_reason': reason,
+            'gross_bps': gross, 'net_bps': gross - 2.0 * fee_bps if entry is not None else 0.0,
+            'drift_bps': (window[-1][4] / window[0][1] - 1.0) * 1e4, 'fee_bps_per_side': fee_bps}
 
 
 def resolve_token(explicit: str | None = None) -> str:
@@ -244,8 +338,13 @@ def issue_sealed_forecast(
     live_h1: dict,
     now_utc: datetime | None = None,
     horizon: int | None = None,
+    fee_bps: float | None = None,
 ) -> tuple[str, Path | None]:
-    """Seal one forward prediction strictly before its issuance deadline. Never overwrites."""
+    """Seal one forward prediction strictly before its issuance deadline. Never overwrites.
+
+    A `trade` the model returns beside its band is sealed in the same record, with the cost per side it will be
+    settled at (``fee_bps``, else the asset class default).
+    """
     now = now_utc or utc_now()
     h = max(1, int(horizon if horizon is not None else live_h1.get('horizon') or receipts_payload.get('horizon_hours') or 1))
     target_utc: datetime = live_h1['target_utc']
@@ -274,12 +373,13 @@ def issue_sealed_forecast(
     lo, hi = float(pred['lo']), float(pred['hi'])
     if not (0.0 < lo < live_h1['anchor'] < hi):
         raise ValueError(f'Model returned invalid band [{lo}, {hi}] around anchor {live_h1["anchor"]}')
+    trade = None if pred.get('trade') is None else check_trade(pred['trade'], live_h1['anchor'])
 
     issued_at = now_utc or utc_now()
     if issued_at >= seal_deadline:
         return 'skipped_missed_deadline', None
 
-    record = seal({
+    record = {
         'schema_version': 1,
         'evidence_mode': f'prospective_{h}h_local',
         'horizon_hours': h,
@@ -294,7 +394,13 @@ def issue_sealed_forecast(
         'multiplier': float(pred.get('multiplier', 1.0)),
         'backend': str(pred.get('backend', model_name)),
         'train_rows': int(pred.get('train_rows', 0)),
-    })
+    }
+    if trade is not None:
+        cost = default_fee_bps(receipts_payload.get('asset_class')) if fee_bps is None else float(fee_bps)
+        if not math.isfinite(cost) or cost < 0:
+            raise ValueError('fee_bps must be a non-negative number')
+        record.update(trade=trade, fee_bps_per_side=cost, hold_bars=h)
+    record = seal(record)
     # Write-once exclusive creation so a sealed forecast can never be silently replaced.
     with open(path, 'x', encoding='utf-8') as fh:
         fh.write(json.dumps(record, indent=2, sort_keys=True) + '\n')
@@ -309,7 +415,8 @@ def settle_ledger(
     now_utc: datetime | None = None,
     horizon: int | None = None,
 ) -> int:
-    """Grade all sealed issues whose realized close now appears in /api/band-receipts."""
+    """Grade all sealed issues whose realized close now appears in /api/band-receipts, and settle their sealed
+    trades once the bars they trade in have settled. Returns how many new sealed records were written."""
     now = now_utc or utc_now()
     h = max(1, int(horizon if horizon is not None else receipts_payload.get('horizon_hours') or 1))
     key = ledger_key(model_name, h)
@@ -358,7 +465,49 @@ def settle_ledger(
         with open(settle_path, 'x', encoding='utf-8') as fh:
             fh.write(json.dumps(record, indent=2, sort_keys=True) + '\n')
         newly_settled += 1
-    return newly_settled
+    return newly_settled + settle_trades(ledger_dir, model_name, asset, receipts_payload, now_utc=now, horizon=h)
+
+
+def settle_trades(
+    ledger_dir: Path,
+    model_name: str,
+    asset: str,
+    receipts_payload: dict,
+    now_utc: datetime | None = None,
+    horizon: int | None = None,
+) -> int:
+    """Settle each sealed trade on the payload's hourly OHLCV bars (see settle_trade). Write-once, like grades."""
+    if receipts_payload.get('ohlcv_columns') != OHLCV_COLUMNS or not receipts_payload.get('ohlcv'):
+        return 0
+    now = now_utc or utc_now()
+    h = max(1, int(horizon if horizon is not None else receipts_payload.get('horizon_hours') or 1))
+    key = ledger_key(model_name, h)
+    issues_dir = ledger_dir / key / 'issues' / asset.upper()
+    trades_dir = ledger_dir / key / 'trades' / asset.upper()
+    if not issues_dir.exists():
+        return 0
+    bars = sorted(receipts_payload['ohlcv'], key=lambda b: b[0])
+    newly = 0
+    for issue_path in sorted(issues_dir.glob('*.json')):
+        out = trades_dir / issue_path.name
+        if out.exists():
+            continue
+        issue = json.loads(issue_path.read_text())
+        if not isinstance(issue.get('trade'), dict):
+            continue
+        issue = verify_sealed(issue_path)
+        result = settle_trade(issue['trade'], bars, parse_utc(issue['issued_at_utc']), int(issue['hold_bars']),
+                              float(issue['fee_bps_per_side']))
+        if result is None:
+            continue
+        record = seal({'schema_version': 1, 'issue_sha256': issue['sha256'], 'model': model_name,
+                       'asset': asset.upper(), 'target_time_utc': issue['target_time_utc'],
+                       'settled_at_utc': now.isoformat(), **result})
+        trades_dir.mkdir(parents=True, exist_ok=True)
+        with open(out, 'x', encoding='utf-8') as fh:
+            fh.write(json.dumps(record, indent=2, sort_keys=True) + '\n')
+        newly += 1
+    return newly
 
 
 def print_scorecard(ledger_dir: Path, model_name: str, assets: list[str], horizon: int = 1) -> None:
@@ -385,6 +534,14 @@ def print_scorecard(ledger_dir: Path, model_name: str, assets: list[str], horizo
         cov = 100.0 * statistics.fmean(r['model_covered'] for r in all_rows)
         print('-' * 72)
         print(f"{'TOTAL':<14} {len(all_rows):>7} {b:>8.3f} {m:>9.3f} {100.0*(1.0-m/b):>+7.2f}% {cov:>6.1f}%")
+    trades = [verify_sealed(p) for sym in assets for p in sorted((ledger_dir / key / 'trades' / sym).glob('*.json'))]
+    filled = [t for t in trades if t['filled']]
+    if trades:
+        print(f"\nTrades: {len(trades)} settled orders, {len(filled)} filled"
+              + (f", {100.0 * statistics.fmean(t['net_bps'] > 0 for t in filled):.0f}% winners, mean "
+                 f"{statistics.fmean(t['net_bps'] for t in filled):+.1f} bps a trade after costs; market drift in "
+                 f"those windows {statistics.fmean(t['drift_bps'] for t in filled):+.1f} bps" if filled else '')
+              + '. Overlapping orders are all listed here; the Model Lab grades non-overlapping ones by day.')
 
 
 def run_cycle(args, model_name: str, model_mod, assets: list[str], token: str) -> None:
@@ -396,7 +553,8 @@ def run_cycle(args, model_name: str, model_mod, assets: list[str], token: str) -
         if live is None:
             print(f'  {sym}: live +{h}h band unavailable (outside session hours or near close)')
         else:
-            status, path = issue_sealed_forecast(args.ledger_dir, model_name, model_mod, sym, receipts, live, horizon=h)
+            status, path = issue_sealed_forecast(args.ledger_dir, model_name, model_mod, sym, receipts, live, horizon=h,
+                                                 fee_bps=args.fee_bps)
             target_s = live['target_utc'].strftime('%Y-%m-%d %H:00Z')
             print(f'  {sym} {target_s} (+{h}h): {status}' + (f' ({path.name})' if path else ''))
         newly = settle_ledger(args.ledger_dir, model_name, sym, receipts, horizon=h)
@@ -413,6 +571,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--ledger-dir', type=Path, default=Path('./forward_ledger'), help='Where SHA-256 sealed receipts are saved')
     parser.add_argument('--watch', action='store_true', help='Keep running every --interval-minutes (default: one tick)')
     parser.add_argument('--interval-minutes', type=int, default=15, help='Polling cadence in --watch mode')
+    parser.add_argument('--fee-bps', type=float, help='Cost per side for trades your model returns (default: 25 '
+                        'for crypto, 2 otherwise); sealed with each trade')
     parser.add_argument('--token', help='Personal PriceRanger token (prefer PRICERANGER_TOKEN env var)')
     parser.add_argument('--api-url', default=API_URL)
     parser.add_argument('--mcp-url', default=MCP_URL)

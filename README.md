@@ -16,8 +16,8 @@ code stays private on your machine.
 
 | Piece | What It Is | Needs a Token? |
 |---|---|---|
-| **1. Model Lab Harness** *(Start Here)* | Open-source local web app + CLI (`priceranger_lab.py`) that grades your models against a 90% price band, tests buy/sell ROI goals & limit-order cancel rules, and seals forecasts on a SHA-256 forward clock. | **No** for `--demo` mock data · **Yes** for 72 live markets |
-| **2. REST API** (`/api/band-receipts`) | 90 days of settled 1H & 4H band receipts (`anchor_close`, `band90_lo/hi`, `ewma90_lo/hi`, `realized_close`) for strict, leak-free walk-forward testing across 72 assets (US stocks, ETF, crypto, metals). | Member token (`PRICERANGER_TOKEN`) |
+| **1. Model Lab Harness** *(Start Here)* | Open-source local web app + CLI (`priceranger_lab.py`) that grades your models against a 90% price band, tests buy/sell ROI goals & limit-order cancel rules, and seals forecasts and trades on a SHA-256 forward clock. | **No** for `--demo` mock data · **Yes** for 72 live markets |
+| **2. REST API** (`/api/band-receipts`) | 90 days of settled 1H & 4H band receipts (`anchor_close`, `band90_lo/hi`, `ewma90_lo/hi`, `realized_close`) plus every traded hourly bar's open, high, low, close and volume (`ohlcv`) for strict, leak-free walk-forward testing across 72 assets (US stocks, ETF, crypto, metals). | Member token (`PRICERANGER_TOKEN`) |
 | **3. MCP Server** (`https://priceranger.ai/mcp`) | 13 read-only Model Context Protocol tools streaming live `+1H..+4H` calibrated ranges, price ladders, touch/fill odds, and agent briefs directly into trading bots and AI agents. | Member token (`PRICERANGER_MCP_TOKEN`) |
 
 One personal token unlocks both the REST API and MCP. Nothing here places trades, asks for broker
@@ -40,8 +40,9 @@ python priceranger_lab.py serve --demo --open
 ```
 
 > **Using VS Code?** Open this folder and run **Tasks: Run Task → Model Lab: synthetic demo**.
-> It launches the real app with two bundled models (`lab_volatility.py` and `lab_quantile.py`) on
-> simulated 1H and 4H data so you can click through every panel immediately.
+> It launches the real app with three bundled models (`lab_volatility.py`, `lab_quantile.py` and the
+> trading example `lab_trend_trade.py`) on simulated 1H and 4H data so you can click through every
+> panel immediately.
 
 ---
 
@@ -105,6 +106,40 @@ Once a model clears historical replay, put it on the **Local SHA-256 Forward Clo
   `SHA-256` checksum (`forward_ledger/<model>-<hash>/issues/`).
 - After the bar settles, `settle` (or `forward`) grades the sealed prediction against the actual
   settled close and verifies every hash automatically: no edits, no backdating, no hindsight.
+- Each track gets a **day-level proof**: every UTC day counts once, and the bar it must clear rises
+  with the number of attempts in your workspace (every `eval` run counts), so trying 40 models
+  until one passes is not mistaken for an edge. `python priceranger_lab.py proof` prints it.
+
+---
+
+### Step 4: Prove a Strategy Forward, After Costs
+
+A better band is not a trade: it says how far price may go, not which way. To prove that a trading
+rule makes money, return it from the same function and let the forward clock seal it with the band:
+
+```python
+return {"lo": lo, "hi": hi, "trade": {"side": "long", "entry": None, "take_profit": tp, "stop": sl}}
+```
+
+- **`side`** is `long`, `short` or `flat`. **`entry`** is a limit price, or `None` for a market order.
+  `take_profit` and `stop` are optional prices on the right side of the entry.
+- **Sealed with its cost.** The order and its cost per side are sealed before the bar, like the band.
+  The defaults are **25 bps a side for crypto** (a retail taker fee) and **2 bps for stocks and
+  metals** (about half a spread); change them with `--fee-bps`.
+- **No head start.** An order trades from the **first hourly bar that opens after it was sealed**,
+  about an hour after the anchor price it was built on, and is held for at most the horizon.
+- **Settled on highs and lows, conservatively.** It exits at the first bar that reaches the stop or
+  take-profit; a bar that reaches both counts the **stop**, a bar that opens beyond a level exits at
+  its open, and a take-profit cannot fill in a bar where a limit entry filled after the open.
+  Otherwise it exits at the last bar's close.
+- **Graded by day, beside the market.** The Lab reports fills, winners, the mean net return a trade
+  and a day-level t test that it makes money, next to the market's own move over the same windows
+  (a long-only rule in a rising market shows what it rode). A fill holding any of the same hourly
+  bars as an earlier fill on that asset is left out. `eval` replays the same rule on history with
+  the same timing and settlement; only the sealed forward record is evidence.
+
+[`lab_trend_trade.py`](lab_trend_trade.py) is a worked example with notes: a range from each hour's
+high and low, and a trend-following trade. It shows the contract, not an edge.
 
 ---
 
@@ -128,7 +163,9 @@ def predict_live(receipts_payload, live_anchor, live_band_lo, live_band_hi, targ
 ```
 
 Look at [`lab_volatility.py`](lab_volatility.py) (18 lines) and [`lab_quantile.py`](lab_quantile.py)
-(47 lines) for complete, working examples.
+(47 lines) for complete, working examples, and [`lab_trend_trade.py`](lab_trend_trade.py) for a model
+that also returns a trade (Step 4). `receipts_payload['ohlcv']` holds each earlier hourly bar's
+open, high, low, close and volume (`ohlcv_columns`); `bars` keeps the closes only.
 
 Every model also ships a notes file beside it, `my_first_model.md`, with two sections:
 **`## Plain English`** (what it does, why it might work, where it should fail, no formulas) and
@@ -186,15 +223,19 @@ python priceranger_lab.py connect
 # 2. Log what you are testing (shows live in the UI activity feed)
 python priceranger_lab.py note "Compare recent volatility vs regime quantiles on 4H"
 
-# 3. Grade two models on identical, pre-holdout targets (replace YYYY-MM-DD with your exclusive cutoff)
+# 3. Grade models on identical, pre-holdout targets (replace YYYY-MM-DD with your exclusive cutoff)
 python priceranger_lab.py eval --model lab_volatility.py --assets BTC,ETH,SOL --horizon 4 --end 2026-11-12 --points 96 --note "01: Recent volatility"
 python priceranger_lab.py eval --model lab_quantile.py   --assets BTC,ETH,SOL --horizon 4 --end 2026-11-12 --points 96 --note "02: Regime quantiles"
+python priceranger_lab.py eval --model lab_trend_trade.py --assets BTC,ETH,SOL --horizon 4 --end 2026-11-12 --points 96 --note "03: Range band + trend trade"
 
 # 4. Seal one live 4H forecast via MCP (add --watch --interval-minutes 15 to keep running)
 python priceranger_lab.py forward --model lab_quantile.py --assets BTC,ETH,SOL --horizon 4
 
 # 5. Later, settle sealed forecasts without issuing new ones (use model ID printed by forward, without _h4)
 python priceranger_lab.py settle --track lab_quantile-<12char-hash> --assets BTC,ETH,SOL --horizon 4
+
+# 6. Print every track's forward proof (bands and trades) and the attempt-adjusted bar
+python priceranger_lab.py proof
 ```
 
 Full rules, leakage guardrails, and file schemas are documented in [`LLM_PROMPT.md`](LLM_PROMPT.md).
@@ -318,11 +359,12 @@ python priceranger_band_check.py --assets BTC,ETH,SOL,NVDA,SPY
 
 | File | Purpose | Token / LLM Needed? |
 |---|---|---|
-| `priceranger_lab.py` | **Model Lab** local web server + CLI (`serve`, `connect`, `note`, `notes`, `eval`, `forward`, `settle`) | Optional (`--demo` needs none) |
+| `priceranger_lab.py` | **Model Lab** local web server + CLI (`serve`, `connect`, `note`, `notes`, `eval`, `forward`, `settle`, `proof`) | Optional (`--demo` needs none) |
 | `lab_ui.html` & `pricerangerai-wordmark.png` | Self-contained dark Model Lab dashboard (loopback-only, zero external calls) | None |
 | `lab_volatility.py` & `lab_quantile.py` | Two portable starter range models for Model Lab (`predict_live` contract) | None |
-| `lab_volatility.md` & `lab_quantile.md` | Their model notes: plain English and the math, shown in the Lab | None |
-| `starter_forward_timer.py` | SHA-256 write-once forward clock used by Model Lab and standalone runs | Token for live seals |
+| `lab_trend_trade.py` | A range model that also returns a trade, to show the strategy clock (not an edge) | None |
+| `lab_volatility.md`, `lab_quantile.md` & `lab_trend_trade.md` | Their model notes: plain English and the math, shown in the Lab | None |
+| `starter_forward_timer.py` | SHA-256 write-once forward clock (bands and trades) used by Model Lab and standalone runs | Token for live seals |
 | `LLM_PROMPT.md` | Copy-paste prompt, leakage rules, and file contract for any coding LLM | None |
 | `.vscode/tasks.json` | One-click VS Code tasks for the synthetic demo and member workspace | None |
 | `priceranger_mcp_quickstart.py` | One-call MCP research brief for bots & scripts | Token · No LLM |
@@ -355,6 +397,10 @@ set -a && source .env && set +a
 - Check freshness, sample counts, 90% coverage, baseline comparisons, and warnings together.
 - Historical replay scores and close-to-close ROI/limit proxies are for **research and decision
   support only**: not trading advice, return promises, or simulated order-book execution.
+- Sealed trades are settled on hourly bars with a fixed cost per side: no slippage beyond it, no
+  queue position, no partial fills. Treat a forward strategy result as the best case of its kind.
+- One strategy clearing its bar is a candidate, not a guarantee. Count every attempt, and keep it
+  running: edges decay.
 - Keep development replays, sealed holdouts, and live forward seals strictly separate.
 - Local SHA-256 checksums verify local file integrity; they are not third-party attestations.
 - Your models, code, and broker integrations stay on your machine and remain your property.

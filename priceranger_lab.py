@@ -199,15 +199,27 @@ def checked_predict(model, payload, anchor, lo, hi, target):
         raise ValueError(f'{model.__name__}: candidate band must contain the anchor at {target}')
     if 'multiplier' in pred:
         positive(pred['multiplier'])
+    if pred.get('trade') is not None:
+        timer.check_trade(pred['trade'], anchor)
     return pred
 
 
-def evaluate(payload, model, end, points, warmup_days):
+def as_of(payload, cutoff):
+    """The payload's OHLCV bars strictly before `cutoff` (a UTC bar-start string), when it carries any."""
+    if 'ohlcv' not in payload:
+        return {}
+    return {'ohlcv_columns': list(payload['ohlcv_columns']), 'ohlcv': [b for b in payload['ohlcv'] if b[0] < cutoff]}
+
+
+def evaluate(payload, model, end, points, warmup_days, fee_bps=None):
     """Replay the public predict_live contract with a fresh as-of payload per forecast."""
     h, cols = payload['horizon_hours'], payload['columns']
     ai, ti, traded = (cols.index(k) for k in ('anchor_bar_utc', 'target_bar_utc', 'target_bar_traded'))
     rows = sorted((r for r in payload['rows'] if timer.parse_utc(r[ti]) < end), key=lambda r: r[ti])
     bars = sorted((b for b in payload['bars'] if timer.parse_utc(b[0]) < end), key=lambda b: b[0])
+    ohlcv = sorted((b for b in payload.get('ohlcv') or [] if timer.parse_utc(b[0]) < end), key=lambda b: b[0])
+    ohlcv_times = [timer.parse_utc(b[0]) for b in ohlcv]
+    cost = timer.default_fee_bps(payload.get('asset_class')) if fee_bps is None else fee_bps
     row_times = [timer.parse_utc(r[ti]) for r in rows]
     bar_times = [timer.parse_utc(b[0]) for b in bars]
     if not rows or not bars:
@@ -239,6 +251,9 @@ def evaluate(payload, model, end, points, warmup_days):
         history = {k: payload[k] for k in ('asset', 'asset_class', 'horizon_hours')}
         history.update(columns=list(cols), rows=[v.copy() for v in rows[:n]],
                        bar_columns=['bar_utc', 'close'], bars=[list(b) for b in bars[:m]])
+        if 'ohlcv' in payload:
+            history.update(ohlcv_columns=list(payload['ohlcv_columns']),
+                           ohlcv=[list(b) for b in ohlcv[:bisect.bisect_left(ohlcv_times, anchor_time)]])
         pred = checked_predict(model, history, anchor, lo, hi, target)
         pl, ph = positive(pred['lo']), positive(pred['hi'])
         y = positive(r['realized_close'])
@@ -256,7 +271,37 @@ def evaluate(payload, model, end, points, warmup_days):
                        'model_is': timer.interval_score(pl, ph, y, anchor),
                        'band_is': timer.interval_score(lo, hi, y, anchor), 'ewma_is': es,
                        'fallback': str(pred.get('backend', '')).startswith('fallback')})
+        if pred.get('trade') is not None:
+            # Decided when the anchor bar closed, as a forward seal is: the order trades from the next bar's open.
+            order = timer.check_trade(pred['trade'], anchor)
+            series[-1]['trade'] = compact_trade(timer.settle_trade(order, ohlcv, anchor_time + HOUR, h, cost))
+    traded_rows = [r for r in series if r.get('trade')]
+    for r, t in zip(traded_rows, exposure_filter([r['trade'] for r in traded_rows])):
+        r['trade'] = t
     return series
+
+
+def exposure_filter(trades):
+    """One asset's settled trades in decision order, each fill whose bars overlap a fill kept before it marked
+    `overlaps`, so no hour of exposure is counted twice. A session gap or a resting limit can stretch an order into
+    a later order's bars. Unfilled and flat orders hold no bars, so they never block one."""
+    kept, out = [], []
+    for t in trades:
+        if t['filled']:
+            if any(not (t['exit_bar_utc'] < a or t['entry_bar_utc'] > b) for a, b in kept):
+                out.append(dict(t, overlaps=True))
+                continue
+            kept.append((t['entry_bar_utc'], t['exit_bar_utc']))
+        out.append(t)
+    return out
+
+
+def compact_trade(result):
+    """The fields of a settled trade the Lab keeps per row; None while its bars have not all settled."""
+    if result is None:
+        return None
+    return {k: result.get(k) for k in ('side', 'filled', 'entry_bar_utc', 'entry_price', 'exit_bar_utc', 'exit_price',
+                                       'exit_reason', 'net_bps', 'drift_bps', 'fee_bps_per_side')}
 
 
 def summary(rows):
@@ -265,13 +310,63 @@ def summary(rows):
     band = statistics.fmean(r['band_is'] for r in rows)
     coverage = 100 * sum(not r['miss'] for r in rows) / n
     ewma = [r for r in rows if r['ewma_is'] is not None]
-    return {'n': n, 'model_is': model, 'band_is': band, 'vs_band_pct': 100 * (1 - model / band),
-            'coverage_pct': coverage, 'band_coverage_pct': 100 * sum(
-                r['published'][0] <= r['close'] <= r['published'][1] for r in rows) / n,
-            'coverage_gate': 88 <= coverage <= 92, 'pass': model < band and 88 <= coverage <= 92,
-            'above': sum(r['miss'] == 'above' for r in rows), 'below': sum(r['miss'] == 'below' for r in rows),
-            'fallbacks': sum(r['fallback'] for r in rows), 'ewma_n': len(ewma),
-            'vs_ewma_pct': 100 * (1 - sum(r['model_is'] for r in ewma) / sum(r['ewma_is'] for r in ewma)) if ewma else None}
+    out = {'n': n, 'model_is': model, 'band_is': band, 'vs_band_pct': 100 * (1 - model / band),
+           'coverage_pct': coverage, 'band_coverage_pct': 100 * sum(
+               r['published'][0] <= r['close'] <= r['published'][1] for r in rows) / n,
+           'coverage_gate': 88 <= coverage <= 92, 'pass': model < band and 88 <= coverage <= 92,
+           'above': sum(r['miss'] == 'above' for r in rows), 'below': sum(r['miss'] == 'below' for r in rows),
+           'fallbacks': sum(r['fallback'] for r in rows), 'ewma_n': len(ewma),
+           'vs_ewma_pct': 100 * (1 - sum(r['model_is'] for r in ewma) / sum(r['ewma_is'] for r in ewma)) if ewma else None}
+    if any('trade' in r for r in rows):
+        out['strategy'] = trade_summary([r['trade'] for r in rows if r.get('trade')],
+                                        pending=sum('trade' in r and r['trade'] is None for r in rows))
+    return out
+
+
+def pnl_proof(days):
+    """Day-level test that a strategy makes money after costs: each UTC day is one observation, the mean net
+    return of the trades filled that day. Days without a filled trade are not observations."""
+    means = [statistics.fmean(v) for _, v in sorted(days.items()) if v]
+    out = {'days': len(means), 'days_positive': sum(d > 0 for d in means),
+           'mean_daily_bps': statistics.fmean(means) if means else None, 't': None}
+    if len(means) >= 3 and statistics.stdev(means) > 0:
+        out['t'] = statistics.fmean(means) / (statistics.stdev(means) / math.sqrt(len(means)))
+    return out
+
+
+def trade_summary(trades, pending=0):
+    """Settled trades (compact or sealed records) pooled: fills, hit rate, net return after costs and the market's
+    own move over the same windows, so a long-only strategy in a rising market shows what it rode. A filled trade
+    that overlaps an earlier one on the same asset is left out."""
+    overlapping = sum(bool(t.get('overlaps')) for t in trades)
+    trades = [t for t in trades if not t.get('overlaps')]
+    orders = [t for t in trades if t['side'] != 'flat']
+    filled = [t for t in orders if t['filled']]
+    days = defaultdict(list)
+    for t in filled:
+        days[t['entry_bar_utc'][:10]].append(t['net_bps'])
+    fees = sorted({t['fee_bps_per_side'] for t in orders})
+    return {'orders': len(orders), 'flat': len(trades) - len(orders), 'filled': len(filled), 'pending': pending,
+            'overlapping': overlapping,
+            'win_pct': 100 * statistics.fmean(t['net_bps'] > 0 for t in filled) if filled else None,
+            'mean_net_bps': statistics.fmean(t['net_bps'] for t in filled) if filled else None,
+            'total_net_pct': sum(t['net_bps'] for t in filled) / 100,
+            'long_pct': 100 * statistics.fmean(t['side'] == 'long' for t in filled) if filled else None,
+            'mean_drift_bps': statistics.fmean(t['drift_bps'] for t in filled) if filled else None,
+            'fee_bps_per_side': fees[0] if len(fees) == 1 else None, **pnl_proof(days)}
+
+
+def attempt_bar(count):
+    """The t a result needs after `count` attempts: one-sided 5% split across them (Bonferroni)."""
+    return statistics.NormalDist().inv_cdf(1 - 0.05 / max(1, count))
+
+
+def verdict(t, days, bar):
+    if t is None:
+        return 'collecting'
+    if t >= bar:
+        return 'proven' if days >= 10 else 'early'
+    return 'below_bar' if t >= 2 else 'unproven' if t > 0 else 'negative'
 
 
 def diagnostics(rows):
@@ -286,8 +381,9 @@ def diagnostics(rows):
 
 def save_run(args, model, digest, payloads, end, source):
     by_asset = {}
+    fee = getattr(args, 'fee_bps', None)
     for p in payloads:
-        rows = evaluate(p, model, end, args.points, args.warmup_days)
+        rows = evaluate(p, model, end, args.points, args.warmup_days, fee_bps=fee)
         by_asset[p['asset']] = {'series': rows, 'summary': summary(rows), 'diagnostics': diagnostics(rows)}
     all_rows = [r for a in by_asset.values() for r in a['series']]
     run = {'schema': 1, 'id': uuid.uuid4().hex, 'at': timer.utc_now().isoformat(),
@@ -309,8 +405,9 @@ def eval_live(args):
           model_sha256=digest)
     payloads = [receipts(s, args.horizon, token) for s in args.assets]
     run = save_run(args, model, digest, payloads, end, 'REST development replay')
+    # Scores only: the per-row series and diagnostics are in lab_runs/history.jsonl and the Lab.
     print(json.dumps({k: v for k, v in run.items() if k != 'assets'} | {
-        'by_asset': {k: {s: v[s] for s in ('summary', 'diagnostics')} for k, v in run['assets'].items()}
+        'by_asset': {k: v['summary'] for k, v in run['assets'].items()}
     }, allow_nan=False))
 
 
@@ -326,8 +423,10 @@ def forward_tick(args, model, key, digest, token):
             stamp = (live['target_utc'] - args.horizon * HOUR).strftime(timer.FMT)
             ti = p['columns'].index('target_bar_utc')
             p = {k: p[k] for k in ('asset', 'asset_class', 'columns', 'horizon_hours', 'bar_columns')} | {
-                'rows': [r for r in p['rows'] if r[ti] < stamp], 'bars': [b for b in p['bars'] if b[0] < stamp]}
-            status, _ = timer.issue_sealed_forecast(args.ledger_dir, key, checked, sym, p, live, horizon=args.horizon)
+                'rows': [r for r in p['rows'] if r[ti] < stamp], 'bars': [b for b in p['bars'] if b[0] < stamp]
+            } | as_of(p, stamp)
+            status, _ = timer.issue_sealed_forecast(args.ledger_dir, key, checked, sym, p, live, horizon=args.horizon,
+                                                    fee_bps=args.fee_bps)
         print(json.dumps({'model': key, 'sha256': digest, 'asset': sym, 'horizon': args.horizon,
                           'issue': status, 'new_settlements': settled}), flush=True)
         event(args, 'forward.tick', f'{sym} {args.horizon}H: {status}; {settled} newly settled.',
@@ -377,7 +476,7 @@ def verified(path, stamp, size):
 def inventory(runs, ledger):
     paths = [runs / 'history.jsonl', runs / 'connection.json', runs / 'events.jsonl']
     paths.extend(sorted((runs / 'notes').glob('*.md')))
-    for kind in ('issues', 'settlements'):
+    for kind in ('issues', 'settlements', 'trades'):
         paths.extend(sorted(ledger.glob(f'*/{kind}/*/*.json')))
     return tuple((p, st.st_mtime_ns, st.st_size) for p in paths if p.is_file() for st in (p.stat(),))
 
@@ -400,7 +499,7 @@ def day_proof(days):
 def snapshot(runs, ledger, files, demo=False):
     state = {'demo': demo, 'runs': [], 'connection': {}, 'events': [], 'clocks': [], 'tracks': {}, 'notes': {},
              'errors': []}
-    issues, settled = {}, {}
+    issues, settled, traded = {}, {}, {}
     for path, stamp, size in files:
         try:
             if path in (runs / 'history.jsonl', runs / 'events.jsonl'):
@@ -431,7 +530,7 @@ def snapshot(runs, ledger, files, demo=False):
                     h = obj.get('horizon_hours', 1)
                     if timer.ledger_key(obj['model'], h) != namespace:
                         raise ValueError('ledger namespace mismatch')
-                (issues if kind == 'issues' else settled)[namespace, asset, name] = obj
+                {'issues': issues, 'settlements': settled, 'trades': traded}[kind][namespace, asset, name] = obj
         except (OSError, KeyError, ValueError, TypeError) as err:
             state['errors'].append(f'{path.name}: {err}')
     state['events'] = state['events'][-20:]
@@ -439,47 +538,69 @@ def snapshot(runs, ledger, files, demo=False):
         del _VERIFIED[gone]
     for key in settled.keys() - issues.keys():
         state['errors'].append(f'{"/".join(key)}: settlement without a verified issue')
+    for key in traded.keys() - issues.keys():
+        state['errors'].append(f'{"/".join(key)}: trade settlement without a verified issue')
     grouped = defaultdict(list)
     for key, issue in issues.items():
-        s = settled.get(key)
+        s, t = settled.get(key), traded.get(key)
         if s and (s.get('issue_sha256') != issue['sha256'] or s.get('model') != issue['model']):
             state['errors'].append(f'{"/".join(key)}: settlement does not match issue')
             s = None
-        grouped[key[:2]].append((issue, s))
-    pooled = defaultdict(lambda: {'assets': 0, 'graded': [], 'days': defaultdict(lambda: [0.0, 0.0])})
+        if t and (t.get('issue_sha256') != issue['sha256'] or t.get('model') != issue['model'] or 'trade' not in issue):
+            state['errors'].append(f'{"/".join(key)}: trade settlement does not match issue')
+            t = None
+        grouped[key[:2]].append((issue, s, t))
+    pooled = defaultdict(lambda: {'assets': 0, 'graded': [], 'days': defaultdict(lambda: [0.0, 0.0]), 'trades': [],
+                                  'orders': 0, 'unsettled': 0})
     for (namespace, asset), pairs in sorted(grouped.items()):
         pairs.sort(key=lambda pair: pair[0]['target_time_utc'])
         recent, last, graded = [], None, []
-        for issue, s in pairs:
+        for issue, s, t in pairs:
             h = issue.get('horizon_hours', 1)
             target = timer.parse_utc(issue['target_time_utc'])
             if s and (last is None or target >= last + h * HOUR):
                 graded.append(s)
                 last = target
+        # Every settled order counts in decision order, as in replay; a fill overlapping an earlier one is left out.
+        trades = exposure_filter([t for _, _, t in pairs if t])
         b = sum(s['band_score'] for s in graded)
         track = pooled[namespace]
         track['assets'] += 1
         track['graded'].extend(graded)
+        track['trades'].extend(trades)
+        track['orders'] += sum('trade' in issue for issue, _, _ in pairs)
+        track['unsettled'] += sum('trade' in issue and t is None for issue, _, t in pairs)
         for s in graded:
             day = track['days'][s['target_time_utc'][:10]]
             day[0] += s['band_score']
             day[1] += s['model_score']
-        for issue, s in pairs[-8:][::-1]:
+        for issue, s, t in pairs[-8:][::-1]:
             recent.append({'hash': issue['sha256'], 'issued': issue['issued_at_utc'], 'end': issue['target_end_utc'],
                            'anchor': issue['anchor'], 'published': issue['published_band'], 'candidate': issue['candidate_band'],
-                           'close': s['realized_close'] if s else None, 'backend': issue.get('backend')})
+                           'close': s['realized_close'] if s else None, 'backend': issue.get('backend'),
+                           'trade': issue.get('trade'), 'fee_bps': issue.get('fee_bps_per_side'),
+                           'trade_result': compact_trade(t) if t else None})
         state['clocks'].append({'model': namespace, 'asset': asset, 'horizon': h, 'sealed': len(pairs),
-                                'settled': sum(s is not None for _, s in pairs), 'graded': len(graded),
+                                'settled': sum(s is not None for _, s, _ in pairs), 'graded': len(graded),
                                 'vs_band_pct': 100 * (1 - sum(s['model_score'] for s in graded) / b) if b else None,
                                 'coverage_pct': 100 * statistics.fmean(s['model_covered'] for s in graded) if graded else None,
                                 'recent': recent})
+    tried = {f"{r['model']}-{r['model_sha256'][:12]}" for r in state['runs'] if 'model_sha256' in r}
+    count = len(state['runs']) + len({re.sub(r'_h\d+$', '', ns) for ns in pooled} - tried)
+    bar = attempt_bar(count)
+    state['attempts'] = {'count': count, 'bar_t': bar}
     for namespace, track in pooled.items():
         graded, band = track['graded'], sum(s['band_score'] for s in track['graded'])
+        proof = day_proof(track['days'])
         state['tracks'][namespace] = {
             'assets': track['assets'], 'graded': len(graded),
             'vs_band_pct': 100 * (1 - sum(s['model_score'] for s in graded) / band) if band else None,
             'coverage_pct': 100 * statistics.fmean(s['model_covered'] for s in graded) if graded else None,
-            **day_proof(track['days'])}
+            **proof, 'verdict': verdict(proof['t'], proof['days'], bar)}
+        if track['orders']:
+            strategy = trade_summary(track['trades'], pending=track['unsettled'])
+            strategy['verdict'] = verdict(strategy['t'], strategy['days'], bar)
+            state['tracks'][namespace]['strategy'] = strategy
     return state
 
 
@@ -625,11 +746,15 @@ def serve(args, demo=False):
 def synthetic_payload(h, count=550):
     rng = random.Random(165)
     start = datetime(2025, 1, 1, tzinfo=timezone.utc)
-    bars, rows = [], []
+    bars, rows, ohlcv = [], [], []
     price = 100.
     for i in range(count):
+        opened = price
         price *= math.exp(rng.gauss(0, .003 if i % 96 < 64 else .01))
-        bars.append([(start + i * HOUR).strftime(timer.FMT), price])
+        stamp = (start + i * HOUR).strftime(timer.FMT)
+        wick = abs(rng.gauss(0, .002))
+        bars.append([stamp, price])
+        ohlcv.append([stamp, opened, max(opened, price) * math.exp(wick), min(opened, price) * math.exp(-wick), price, 1.0])
         if i >= h:
             a, p = bars[-h - 1]
             w = .010 * math.sqrt(h)
@@ -639,21 +764,27 @@ def synthetic_payload(h, count=550):
             'columns': ['anchor_bar_utc', 'target_bar_utc', 'anchor_close', 'anchor_close_settled',
                         'band90_lo', 'band90_hi', 'ewma90_lo', 'ewma90_hi', 'realized_close',
                         'target_bar_traded', 'band_method'], 'bar_columns': ['bar_utc', 'close'],
-            'bars': bars, 'rows': rows}
+            'bars': bars, 'rows': rows, 'ohlcv_columns': list(timer.OHLCV_COLUMNS), 'ohlcv': ohlcv}
+
+
+DEMO_MODELS = [('lab_volatility.py', 'Recent volatility'), ('lab_quantile.py', 'Regime quantiles'),
+               ('lab_trend_trade.py', 'Range band + trend trade')]
 
 
 def seed_demo(args):
     end = datetime(2025, 2, 1, tzinfo=timezone.utc)
     for h in (1, 4):
         p = synthetic_payload(h)
-        for filename, note in [('lab_volatility.py', 'Recent volatility'), ('lab_quantile.py', 'Regime quantiles')]:
+        for filename, note in DEMO_MODELS:
             model, digest = model_file(HERE / filename)
             attach_notes(args, HERE / filename, model, digest)
             options = argparse.Namespace(horizon=h, warmup_days=7, points=60, note=note, runs_dir=args.runs_dir)
             save_run(options, model, digest, [p], end, 'Synthetic replay')
-        # A simulated issue, then its actual synthetic settlement through the same timer as live.
-        a, t, price, _, low, high, *_ = p['rows'][-1]
-        past = dict(p, bars=[bar for bar in p['bars'] if bar[0] < a], rows=[r for r in p['rows'] if r[1] < a])
+        # A simulated issue (with its order), then its synthetic settlement through the same timer as live. It is
+        # three targets from the end so the bars its order trades in have settled too.
+        a, t, price, _, low, high, *_ = p['rows'][-3]
+        past = dict(p, bars=[bar for bar in p['bars'] if bar[0] < a], rows=[r for r in p['rows'] if r[1] < a],
+                    **as_of(p, a))
         name = f'{model.__name__}-{digest[:12]}'
         timer.issue_sealed_forecast(args.ledger_dir, name, model, 'SIM', past,
                                     {'target_utc': timer.parse_utc(t), 'anchor': price, 'band_lo': low, 'band_hi': high},
@@ -661,13 +792,21 @@ def seed_demo(args):
         timer.settle_ledger(args.ledger_dir, name, 'SIM', p, now_utc=end, horizon=h)
 
 
+def proof(args):
+    """The forward evidence in a few lines: each track's day-level proof, its trades and the attempt count."""
+    state = snapshot(args.runs_dir, args.ledger_dir, inventory(args.runs_dir, args.ledger_dir))
+    print(json.dumps({'attempts': state['attempts'], 'tracks': state['tracks'], 'errors': state['errors']},
+                     allow_nan=False))
+    return 1 if state['errors'] else 0
+
+
 def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__)
     commands = cli.add_subparsers(dest='command', required=True)
-    for name in ('serve', 'connect', 'eval', 'forward', 'settle', 'note', 'notes'):
+    for name in ('serve', 'connect', 'eval', 'forward', 'settle', 'note', 'notes', 'proof'):
         p = commands.add_parser(name)
         p.add_argument('--runs-dir', type=Path, default=Path('lab_runs'))
-        if name in ('serve', 'forward', 'settle'):
+        if name in ('serve', 'forward', 'settle', 'proof'):
             p.add_argument('--ledger-dir', type=Path, default=Path('forward_ledger'))
         if name == 'serve':
             p.add_argument('--port', type=int, default=8765)
@@ -678,6 +817,9 @@ def main(argv=None):
         if name in ('eval', 'forward', 'settle'):
             p.add_argument('--assets', type=symbols, default=['BTC'])
             p.add_argument('--horizon', type=int, choices=(1, 4), default=4)
+        if name in ('eval', 'forward'):
+            p.add_argument('--fee-bps', type=float, help='Cost per side for trades the model returns (default: 25 '
+                           'for crypto, 2 otherwise); sealed with each forward trade')
         if name == 'eval':
             p.add_argument('--end', required=True, help='Exclusive UTC target date, YYYY-MM-DD')
             p.add_argument('--points', type=int, default=48, help='Most recent non-overlapping targets per asset')
@@ -691,6 +833,8 @@ def main(argv=None):
         if name == 'settle':
             p.add_argument('--track', required=True, help='Model ID from forward output, without the _h4 suffix')
     args = cli.parse_args(argv)
+    if getattr(args, 'fee_bps', None) is not None and not (math.isfinite(args.fee_bps) and args.fee_bps >= 0):
+        cli.error('Use a non-negative --fee-bps')
     def tracked(command):
         complete = False
         try:
@@ -708,6 +852,8 @@ def main(argv=None):
         return connect(args)
     elif args.command == 'notes':
         return notes(args)
+    elif args.command == 'proof':
+        return proof(args)
     elif args.command == 'forward':
         if args.interval_minutes < 1:
             cli.error('Use a positive --interval-minutes')

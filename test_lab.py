@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 from unittest.mock import patch
@@ -116,7 +116,7 @@ class ModelLabTests(unittest.TestCase):
             lab.seed_demo(args)
             feed.refresh()
             state = json.loads(feed.body)
-            self.assertEqual(len(state['runs']), 4)
+            self.assertEqual(len(state['runs']), 6)
             self.assertEqual(state['errors'], [])
             self.assertEqual([(c['graded'], c['settled']) for c in state['clocks']], [(1, 1), (1, 1)])
             old_revision = feed.revision
@@ -183,7 +183,7 @@ class ModelLabTests(unittest.TestCase):
             feed = lab.Feed(args.runs_dir, args.ledger_dir, True)
             feed.refresh()
             state = json.loads(feed.body)
-            for name in ('lab_volatility', 'lab_quantile'):
+            for name in ('lab_volatility', 'lab_quantile', 'lab_trend_trade'):
                 _, digest = lab.model_file(lab.HERE / f'{name}.py')
                 text = state['notes'][f'{name}-{digest[:12]}']['text']
                 self.assertEqual(lab.check_notes(text), [], f'{name}.md is the example every member copies')
@@ -220,6 +220,193 @@ class ModelLabTests(unittest.TestCase):
             state = lab.snapshot(args.runs_dir, args.ledger_dir, lab.inventory(args.runs_dir, args.ledger_dir))
             self.assertEqual({t['days'] for t in state['tracks'].values()}, {1})
             self.assertEqual(set(state['tracks']), {c['model'] for c in state['clocks']})
+
+    def test_trades_fill_after_the_seal_and_exits_are_settled_conservatively(self):
+        decided = datetime(2026, 12, 1, 10, 0, 30, tzinfo=timezone.utc)
+
+        def bars(*ohlc):
+            # The 10:00 bar opened before the decision, so every window starts at 11:00.
+            return [[f'2026-12-01 {10 + i:02d}:00:00', *row, 1.0] for i, row in enumerate([(99, 100, 98, 99), *ohlc])]
+
+        long = {'side': 'long', 'entry': None, 'take_profit': 103.0, 'stop': 97.0}
+        hit = timer.settle_trade(long, bars((100, 101, 99, 100.5), (100.5, 103.5, 100, 103.2)), decided, 2, 5)
+        self.assertEqual((hit['entry_bar_utc'], hit['entry_price'], hit['exit_reason']), ('2026-12-01 11:00:00', 100, 'take_profit'))
+        self.assertAlmostEqual(hit['net_bps'], 300 - 10)
+        both = timer.settle_trade(long, bars((100, 104, 96, 101)), decided, 1, 5)
+        self.assertEqual((both['exit_reason'], both['exit_price']), ('stop', 97.0), 'a bar reaching both counts the stop')
+        gap = timer.settle_trade(long, bars((100, 100.5, 99.5, 100), (95, 96, 94, 95.5)), decided, 2, 5)
+        self.assertEqual((gap['exit_reason'], gap['exit_price']), ('stop', 95), 'a gap through the stop exits at the open')
+        self.assertIsNone(timer.settle_trade(long, bars((100, 101, 99, 100.5)), decided, 2, 5), 'waits for every bar')
+
+        limit = {'side': 'long', 'entry': 99.0, 'take_profit': 102.0, 'stop': 97.0}
+        missed = timer.settle_trade(limit, bars((100, 101, 99.5, 100.5), (100.5, 102, 99.2, 101)), decided, 2, 5)
+        self.assertEqual((missed['filled'], missed['net_bps']), (False, 0.0))
+        mid = timer.settle_trade(limit, bars((100, 102.5, 98.8, 101), (101, 101.5, 100, 101.2)), decided, 2, 5)
+        self.assertEqual((mid['entry_price'], mid['exit_reason'], mid['exit_price']), (99.0, 'time', 101.2),
+                         'no take-profit in the bar a limit filled in: the order inside the bar is unknown')
+        opened = timer.settle_trade(limit, bars((98.5, 99.5, 98, 99)), decided, 1, 0)
+        self.assertEqual(opened['entry_price'], 98.5, 'a bar opening through the limit fills at its open')
+        held = timer.settle_trade(limit, bars((98.5, 103, 98, 99)), decided, 1, 0)
+        self.assertEqual((held['exit_reason'], held['exit_price']), ('take_profit', 102.0),
+                         'filled at the open, the whole bar is after the fill, as for a market order')
+        sold = timer.settle_trade({'side': 'short', 'entry': 101.0, 'take_profit': 98.0, 'stop': 103.0},
+                                  bars((100, 101.5, 99, 100.5)), decided, 1, 0)
+        self.assertEqual((sold['entry_price'], sold['exit_reason']), (101.0, 'time'), 'a short limit filled mid-bar too')
+        aged = bars((100, 101, 99, 100.5), (100.5, 103.5, 100, 103.2))[2:]
+        self.assertIsNone(timer.settle_trade(long, aged, decided, 1, 5),
+                          'bars that no longer reach back to the decision are not the order’s bars')
+
+        short = timer.settle_trade({'side': 'short', 'entry': None, 'take_profit': 97.0, 'stop': 103.0},
+                                   bars((100, 100.5, 96.5, 97.5)), decided, 1, 0)
+        self.assertEqual(short['exit_reason'], 'take_profit')
+        self.assertAlmostEqual(short['net_bps'], 300)
+        self.assertEqual(timer.settle_trade({'side': 'flat'}, [], decided, 1, 5)['net_bps'], 0.0)
+        for bad in ({'side': 'buy'}, {'side': 'long', 'stop': 101.0}, {'side': 'short', 'take_profit': 101.0},
+                    {'side': 'long', 'entry': float('nan')}, {'side': 'long', 'stop': True}):
+            with self.assertRaises(ValueError):
+                timer.check_trade(bad, 100.0)
+
+    def test_forward_trades_are_sealed_with_their_cost_and_settled_once_bars_have_ohlcv(self):
+        class Trader:
+            __name__ = 'trader'
+
+            @staticmethod
+            def predict_live(payload, anchor, lo, hi, target):
+                return {'lo': lo, 'hi': hi, 'trade': {'side': 'long', 'take_profit': anchor * 1.5, 'stop': anchor * 0.5}}
+
+        p = lab.synthetic_payload(1)
+        a, t, price, _, low, high, *_ = p['rows'][-3]
+        past = dict(p, bars=[b for b in p['bars'] if b[0] < a], rows=[r for r in p['rows'] if r[1] < a], **lab.as_of(p, a))
+        self.assertTrue(all(b[0] < a for b in past['ohlcv']))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ledger = root / 'clock'
+            issued = timer.parse_utc(a) + lab.HOUR + timedelta(seconds=75)
+            status, path = timer.issue_sealed_forecast(
+                ledger, 'trader', Trader, 'SIM', past,
+                {'target_utc': timer.parse_utc(t), 'anchor': price, 'band_lo': low, 'band_hi': high},
+                now_utc=issued, horizon=1, fee_bps=10)
+            self.assertEqual(status, 'sealed')
+            issue = timer.verify_sealed(path)
+            self.assertEqual((issue['trade']['side'], issue['fee_bps_per_side'], issue['hold_bars']), ('long', 10.0, 1))
+            closes_only = {k: v for k, v in p.items() if not k.startswith('ohlcv')}
+            self.assertEqual(timer.settle_ledger(ledger, 'trader', 'SIM', closes_only, horizon=1), 1, 'grade only')
+            self.assertEqual(timer.settle_ledger(ledger, 'trader', 'SIM', p, horizon=1), 1, 'then the trade')
+            trade = timer.verify_sealed(ledger / 'trader' / 'trades' / 'SIM' / path.name)
+            bar = next(b for b in p['ohlcv'] if timer.parse_utc(b[0]) > issued)
+            self.assertEqual((trade['entry_bar_utc'], trade['entry_price'], trade['exit_price']), (bar[0], bar[1], bar[4]))
+            self.assertEqual(trade['entry_bar_utc'], (timer.parse_utc(a) + 2 * lab.HOUR).strftime(timer.FMT))
+            self.assertAlmostEqual(trade['net_bps'], (bar[4] / bar[1] - 1) * 1e4 - 20)
+            self.assertEqual(trade['issue_sha256'], issue['sha256'])
+            state = lab.snapshot(root / 'runs', ledger, lab.inventory(root / 'runs', ledger))
+            self.assertEqual(state['errors'], [])
+            self.assertEqual(state['tracks']['trader']['strategy']['filled'], 1)
+            self.assertEqual(state['clocks'][0]['recent'][0]['trade_result']['net_bps'], trade['net_bps'])
+            forged = dict(trade, issue_sha256='another issue')
+            (ledger / 'trader' / 'trades' / 'SIM' / path.name).write_text(json.dumps(timer.seal(forged)))
+            state = lab.snapshot(root / 'runs', ledger, lab.inventory(root / 'runs', ledger))
+            self.assertIn('trade settlement does not match issue', state['errors'][0])
+            self.assertEqual(state['tracks']['trader']['strategy']['filled'], 0)
+
+    def test_replayed_trades_see_only_earlier_bars_and_trade_from_the_bar_after_the_anchor_closes(self):
+        class Probe:
+            @staticmethod
+            def predict_live(payload, anchor, lo, hi, target):
+                cutoff = (target - lab.HOUR).strftime(timer.FMT)
+                assert payload['ohlcv_columns'] == timer.OHLCV_COLUMNS
+                assert payload['ohlcv'] and all(b[0] < cutoff for b in payload['ohlcv'])
+                return {'lo': lo, 'hi': hi, 'trade': {'side': 'long', 'take_profit': anchor * 2, 'stop': anchor / 2}}
+
+        p = lab.synthetic_payload(1)
+        end = datetime(2025, 1, 20, tzinfo=timezone.utc)
+        rows = lab.evaluate(p, Probe, end, 1000, 7)
+        opens = {b[0]: b for b in p['ohlcv']}
+        settled = [r for r in rows if r['trade']]
+        self.assertGreater(len(settled), 100)
+        for r in settled[:5]:
+            entry = (timer.parse_utc(r['target']) + lab.HOUR).strftime(timer.FMT)
+            bar = opens[entry]
+            self.assertEqual(r['trade']['entry_bar_utc'], entry)
+            self.assertAlmostEqual(r['trade']['net_bps'], (bar[4] / bar[1] - 1) * 1e4 - 2 * timer.OTHER_FEE_BPS)
+        self.assertIsNone(rows[-1]['trade'], 'the last target trades in a bar that is past the end date')
+        strategy = lab.summary(rows)['strategy']
+        self.assertEqual((strategy['filled'], strategy['pending'], strategy['long_pct']), (len(settled), 1, 100))
+
+        # Closed hours stretch a window of traded bars into the next one's: no hour of exposure is counted twice.
+        h4 = lab.synthetic_payload(4)
+        h4['ohlcv'] = [b for i, b in enumerate(h4['ohlcv']) if i % 24 not in (20, 21, 22)]
+        trades = [r['trade'] for r in lab.evaluate(h4, Probe, end, 1000, 7) if r['trade']]
+        kept = [(t['entry_bar_utc'], t['exit_bar_utc']) for t in trades if t['filled'] and not t.get('overlaps')]
+        self.assertTrue(any(t.get('overlaps') for t in trades))
+        self.assertTrue(all(b[0] > a[1] for a, b in zip(kept, kept[1:])), 'kept fills hold disjoint bars')
+        self.assertEqual(lab.trade_summary(trades)['filled'], len(kept))
+
+    def test_only_fills_holding_the_same_bars_are_left_out(self):
+        def fill(entry, exit_):
+            return {'side': 'long', 'filled': True, 'entry_bar_utc': f'2026-12-01 {entry:02d}:00:00',
+                    'exit_bar_utc': f'2026-12-01 {exit_:02d}:00:00', 'net_bps': 1.0, 'drift_bps': 0.0, 'fee_bps_per_side': 2.0}
+        flat = {'side': 'flat', 'filled': False, 'net_bps': 0.0, 'fee_bps_per_side': 2.0}
+        unfilled = dict(flat, side='long', exit_bar_utc=None)
+        marks = [t.get('overlaps', False) for t in lab.exposure_filter(
+            [fill(4, 7), flat, unfilled, fill(5, 6), fill(8, 9), fill(2, 3), fill(9, 10)])]
+        self.assertEqual(marks, [False, False, False, True, False, False, True],
+                         'flat and unfilled orders hold no bars; a later decision filled earlier is kept when disjoint')
+
+    def test_forward_fills_sealed_an_hour_apart_on_a_4h_clock_count_once(self):
+        class Trader:
+            @staticmethod
+            def predict_live(payload, anchor, lo, hi, target):
+                return {'lo': lo, 'hi': hi, 'trade': {'side': 'long', 'take_profit': anchor * 1.5, 'stop': anchor * 0.5}}
+
+        p = lab.synthetic_payload(4)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for row in p['rows'][-8:-6]:
+                a, t, price, _, low, high, *_ = row
+                past = dict(p, bars=[b for b in p['bars'] if b[0] < a], rows=[r for r in p['rows'] if r[1] < a],
+                            **lab.as_of(p, a))
+                timer.issue_sealed_forecast(root / 'clock', 'trader', Trader, 'SIM', past,
+                                            {'target_utc': timer.parse_utc(t), 'anchor': price, 'band_lo': low, 'band_hi': high},
+                                            now_utc=timer.parse_utc(a) + lab.HOUR, horizon=4)
+            self.assertEqual(timer.settle_ledger(root / 'clock', 'trader', 'SIM', p, horizon=4), 4)
+            state = lab.snapshot(root / 'runs', root / 'clock', lab.inventory(root / 'runs', root / 'clock'))
+            strategy = state['tracks']['trader_h4']['strategy']
+            self.assertEqual((strategy['orders'], strategy['filled'], strategy['overlapping']), (1, 1, 1))
+
+    def test_band_only_ledgers_settle_as_before_once_receipts_carry_ohlcv(self):
+        class Legacy:
+            @staticmethod
+            def predict_live(payload, anchor, lo, hi, target):
+                return {'lo': lo, 'hi': hi, 'backend': 'trade'}
+
+        p = lab.synthetic_payload(1)
+        a, t, price, _, low, high, *_ = p['rows'][-3]
+        past = dict(p, bars=[b for b in p['bars'] if b[0] < a], rows=[r for r in p['rows'] if r[1] < a])
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = Path(tmp)
+            timer.issue_sealed_forecast(ledger, 'trade', Legacy, 'SIM', past,
+                                        {'target_utc': timer.parse_utc(t), 'anchor': price, 'band_lo': low, 'band_hi': high},
+                                        now_utc=timer.parse_utc(a) + lab.HOUR, horizon=1)
+            self.assertEqual(timer.settle_ledger(ledger, 'trade', 'SIM', p, horizon=1), 1)
+            self.assertFalse((ledger / 'trade' / 'trades').exists())
+
+    def test_attempts_raise_the_bar_a_track_must_clear(self):
+        self.assertAlmostEqual(lab.attempt_bar(1), 1.645, places=3)
+        self.assertAlmostEqual(lab.attempt_bar(41), 3.03, places=2)
+        self.assertEqual([lab.verdict(*args) for args in ((None, 1, 2), (3.1, 12, 3.03), (3.1, 5, 3.03),
+                                                          (2.5, 12, 3.03), (1.0, 12, 3.03), (-1.0, 12, 3.03))],
+                         ['collecting', 'proven', 'early', 'below_bar', 'unproven', 'negative'])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            args = argparse.Namespace(runs_dir=root / 'runs', ledger_dir=root / 'clock')
+            lab.seed_demo(args)
+            state = lab.snapshot(args.runs_dir, args.ledger_dir, lab.inventory(args.runs_dir, args.ledger_dir))
+            self.assertEqual(state['attempts']['count'], 6, 'every eval run counts; tracks of evaluated models do not')
+            self.assertAlmostEqual(state['attempts']['bar_t'], lab.attempt_bar(6))
+            with patch('sys.stdout') as out:
+                self.assertEqual(lab.main(['proof', '--runs-dir', str(args.runs_dir), '--ledger-dir', str(args.ledger_dir)]), 0)
+            printed = json.loads(''.join(call.args[0] for call in out.write.call_args_list))
+            self.assertEqual(set(printed), {'attempts', 'tracks', 'errors'})
 
     def test_connection_status_requires_successful_reads_not_token_presence(self):
         with tempfile.TemporaryDirectory() as tmp:
