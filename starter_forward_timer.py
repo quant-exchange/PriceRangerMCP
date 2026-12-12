@@ -554,7 +554,7 @@ def run_cycle(args, model_name: str, model_mod, assets: list[str], token: str) -
             print(f'  {sym}: live +{h}h band unavailable (outside session hours or near close)')
         else:
             status, path = issue_sealed_forecast(args.ledger_dir, model_name, model_mod, sym, receipts, live, horizon=h,
-                                                 fee_bps=args.fee_bps)
+                                                 fee_bps=getattr(args, 'fee_bps', None))
             target_s = live['target_utc'].strftime('%Y-%m-%d %H:00Z')
             print(f'  {sym} {target_s} (+{h}h): {status}' + (f' ({path.name})' if path else ''))
         newly = settle_ledger(args.ledger_dir, model_name, sym, receipts, horizon=h)
