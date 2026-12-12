@@ -2,7 +2,7 @@
 
 Open this folder in VS Code. No provider SDK, hosted agent, broker, or JavaScript build is required.
 From a terminal, run `python priceranger_lab.py serve --demo --open` for the **offline synthetic tour**.
-The demo actually runs both included models and the local grader. It does not read your token, call
+The demo actually runs the three included models and the local grader. It does not read your token, call
 an API, or incorporate your real ledger. Stop it with Ctrl+C before starting the member workspace.
 Keep `lab_ui.html` and `pricerangerai-wordmark.png` beside the Lab script: both views use the
 bundled website wordmark without contacting an image or font service.
@@ -15,9 +15,11 @@ bundled website wordmark without contacting an image or font service.
 > with the Lab `note` command. Run the reference model, implement one change in my local model,
 > and write or update its notes file (`my_model.md`: "## Plain English", then "## The math"), then
 > grade it on **the identical targets**. Show me the interval scores, coverage, miss direction,
-> and where the idea failed as well as where it helped. Distinguish development replay from live
-> forward results. If I approve the model, issue one new forward forecast. Don't start a watcher
-> or change the experiment after seeing its forward results without asking me.
+> and where the idea failed as well as where it helped. If the model returns a `trade`, also show its
+> net return after costs, its winners and the market's move over the same windows. Distinguish
+> development replay from live forward results, and report how many attempts the workspace holds
+> (`python priceranger_lab.py proof`). If I approve the model, issue one new forward forecast. Don't
+> start a watcher or change the experiment after seeing its forward results without asking me.
 
 ## Member workflow
 
@@ -49,7 +51,8 @@ bundled website wordmark without contacting an image or font service.
    local integrity check, **not an independent timestamp or a hosted submission**.
    To settle a previous revision without executing the model or issuing more forecasts, run
    `python priceranger_lab.py settle --track MODEL_ID --assets BTC,ETH --horizon 4`. Use the model
-   ID printed by `forward`, without the `_h4` directory suffix.
+   ID printed by `forward`, without the `_h4` directory suffix. `python priceranger_lab.py proof`
+   prints every track's forward proof, its trades and the attempt count as one line of JSON.
 
 ## Model notes: plain English and the math
 
@@ -61,7 +64,8 @@ Every model `name.py` ships a `name.md` beside it with two sections, in this ord
   at the anchor), the target, the estimator and its loss, any calibration step, the forecast
   formula, and the assumptions a reader should test. Use `$inline$` and `$$display$$` LaTeX.
 
-`lab_volatility.md` and `lab_quantile.md` are worked examples. `eval` and `forward` copy the notes
+`lab_volatility.md`, `lab_quantile.md` and `lab_trend_trade.md` are worked examples. `eval` and
+`forward` copy the notes
 into `lab_runs/notes/<model>-<entry-hash>.md`, so the explanation stays pinned to the exact code
 behind each result, and the Lab shows it beside the evidence in a scrolling panel with a tab per
 section. Check a notes file before grading with `python priceranger_lab.py notes --model name.py`
@@ -82,6 +86,33 @@ Return positive finite bounds with `lo < live_anchor < hi`. Model scripts are or
 local Python**, not sandboxed plugins. Do not fetch future data, read another model's outcomes, or
 send your code, token, or prices anywhere. Use an isolated environment for unfamiliar code.
 
+`receipts_payload['bars']` holds `[bar_utc, close]` pairs; `receipts_payload['ohlcv']` holds the same
+bars as `[bar_utc, open, high, low, close, volume]` (see `ohlcv_columns`). Both stop strictly before
+the anchor bar. Older receipt files may lack `ohlcv`: fall back to `bars`.
+
+A model may also return a trading rule beside its band, which the Lab seals and settles:
+
+```python
+    return {"lo": lo, "hi": hi,
+            "trade": {"side": "long",          # "long", "short" or "flat"
+                      "entry": None,           # a limit price, or None for market
+                      "take_profit": tp,       # optional, above the entry for a long
+                      "stop": sl}}             # optional, below the entry for a long
+```
+
+- **Timing:** an order trades from the **first hourly bar that opens after its seal** (in replay:
+  after the anchor bar closes, which is the same bar) and is held for at most `horizon_hours` bars.
+  Prices that moved in that first hour are not yours.
+- **Settlement:** market orders fill at that bar's open; a limit fills when a bar trades through it
+  (at the open if it opens beyond). The first bar reaching the stop or take-profit exits there; a
+  bar reaching both counts the stop; a bar opening beyond a level exits at its open; no
+  take-profit in a bar where a limit filled after the open. Otherwise exit at the last bar's close.
+  A fill holding any of the same hourly bars as an earlier-decided fill on that asset is not graded.
+- **Cost:** `net_bps = 10^4 × side × (exit/entry − 1) − 2 × fee_bps`. The cost per side is sealed
+  with the order: `--fee-bps`, else 25 for crypto and 2 for stocks and metals. Unfilled and `flat`
+  orders return 0.
+- `lab_trend_trade.py` is the worked example. Its notes must say what the trade assumes too.
+
 - **Replay:** for each traded test target the Lab calls the model with only earlier settled
   receipt rows and bars **strictly before the anchor bar's start**, plus the price and band actually
   published at that anchor. The current row's settled close is never a model input. The first
@@ -94,25 +125,28 @@ send your code, token, or prices anywhere. Use an isolated environment for unfam
   buckets are diagnostics, not independent trials. Neither skill nor coverage is a trading return.
 - **Local records:** `lab_runs/history.jsonl` receives one JSON object per completed attempt,
   including the model entry-file SHA-256, cutoff, source, note, scores, per-asset time series,
-  breaches and diagnostics. `lab_runs/events.jsonl` records CLI milestones and optional `note`
-  events. Any editor can drive this contract. The Lab doesn't inspect or transmit IDE chats.
+  breaches and diagnostics (`eval` prints the scores only). `lab_runs/events.jsonl` records CLI
+  milestones and optional `note` events. Any editor can drive this contract. The Lab doesn't
+  inspect or transmit IDE chats.
 - **Forward evidence:** the Lab pools a track's settled grades by UTC day and reports days better
-  than the published band and a day-level t statistic. A rule of thumb for forward evidence is
-  t ≥ 2 over 10 or more days. It counts each day once but cannot know how many other models you
-  tried first, so keep every attempt in the Lab history and report the count.
-- **Forward:** `forward_ledger/<model>-<entry-hash>[_h4]/{issues,settlements}/<ASSET>/`
+  than the published band and a day-level t statistic; for trades, days with a positive mean net
+  return and the same t. Every `eval` run counts as an attempt, as does a forward track of a model
+  never evaluated, and the bar is `t ≥ Φ⁻¹(1 − 0.05/attempts)` over 10 or more days (1.64 for one
+  attempt, 3.03 for 41). Verdicts: `collecting`, `negative`, `unproven`, `below_bar`, `early`,
+  `proven`. Attempts in another folder or your head are not counted: report them.
+- **Forward:** `forward_ledger/<model>-<entry-hash>[_h4]/{issues,settlements,trades}/<ASSET>/`
   is the original timer format. A changed entry file gets a new track. Changes to **imports,
   weights or environment** aren't in that entry hash: version your whole model separately.
   `serve --ledger-dir PATH` also watches pre-existing starter-timer ledgers without modifying them.
-  Each settlement must pass its own checksum and link to a verified issue. 4H score totals
-  exclude overlapping settled targets. Keep the runner going to build a prospective record.
+  Each settlement and trade must pass its own checksum and link to a verified issue. 4H score
+  totals exclude overlapping targets; trade totals exclude overlapping fills. Keep the runner going to build a prospective record.
 - **Strategy & limit-order planner:** Section 05 of the Lab UI juxtaposes a buy/sell ROI % goal,
   passive limit entry offset, stop-out rule, round-trip fee, and max drawdown budget directly
   against the active model's 90% range and replay receipts. It computes breakeven win rate,
   5-stop survival position sizing, and explicit cancel/replace rules for resting exchange limit
-  orders (chase-cancel, expiry-cancel, stop-out/cancel-TP, and new-seal reprice). Historical
-  receipts hold hourly closes (not intra-bar high/low wicks), so replay fills are close-to-close
-  proxies for decision support only—never trading advice or automated order routing.
+  orders (chase-cancel, expiry-cancel, stop-out/cancel-TP, and new-seal reprice). The planner
+  replays closes, so its fills are close-to-close proxies for decision support only—never trading
+  advice or automated order routing. To prove a rule, return it as a `trade` (above).
 - Use the same `--runs-dir PATH` / `--ledger-dir PATH` in the CLI and server when overriding
   defaults. These files contain private forecasts and licensed prices. Never commit or publish
   them. Stop the browser and CLI before removing your local data.

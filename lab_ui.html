@@ -41,7 +41,7 @@ details{margin-top:12px}summary{cursor:pointer;color:var(--cyan)}.clock-grid,.pl
 </style></head>
 <body><main>
 <header><div><img class="wordmark" src="pricerangerai-wordmark.png" alt="PriceRangerAI" width="161" height="38">
-<h1>Model Lab</h1><p class="muted">Build an interval. Beat the published band. Then test it forward.</p></div>
+<h1>Model Lab</h1><p class="muted">Build an interval or a trade. Beat the published band, then prove it forward.</p></div>
 <div class="row"><span id="mode" class="chip"></span><span id="stream" role="status" class="chip">Connecting…</span></div></header>
 <div class="controls"><span class="kicker">01 / SOURCES</span><span id="rest" class="chip">REST · not checked</span>
 <span id="mcp" class="chip">MCP · not checked</span><span id="activity" class="muted"></span></div>
@@ -52,7 +52,7 @@ details{margin-top:12px}summary{cursor:pointer;color:var(--cyan)}.clock-grid,.pl
 <div class="layout"><aside><div class="kicker">02 / ITERATIONS</div><h2>Attempt timeline</h2><div class="attempts" id="attempts"></div></aside>
 <section><div class="kicker">03 / WALK-FORWARD REPLAY</div><h2 id="title">Waiting for an evaluation</h2><p id="subtitle" class="muted"></p>
 <div id="metrics" class="metrics"></div><div id="plot"></div><div class="legend"><span class="ember">■ Published 90% band</span><span class="blue">■ Candidate 90% band</span><span>━ Realized close</span><span class="red">● Candidate miss</span></div>
-<p id="comparison" class="muted"></p><details><summary>All assets in this attempt</summary><div id="allassets" class="tablewrap"></div></details>
+<p id="comparison" class="muted"></p><div id="strategy"></div><details><summary>All assets in this attempt</summary><div id="allassets" class="tablewrap"></div></details>
 <details><summary>Misses and regime diagnostics</summary><div id="diagnostics" class="tablewrap"></div></details></section></div>
 <section id="notes-section"><div class="kicker">MODEL NOTES · PLAIN ENGLISH &amp; THE MATH</div>
 <div class="row notes-head"><h2 id="notes-title">No model notes yet</h2><label class="muted">Model <select id="notes-model"></select></label></div>
@@ -74,11 +74,13 @@ details{margin-top:12px}summary{cursor:pointer;color:var(--cyan)}.clock-grid,.pl
 <div id="planner"></div></section>
 <details><summary>Run this from your editor</summary><pre class="commands">python priceranger_lab.py connect
 python priceranger_lab.py eval --model lab_quantile.py --assets BTC --horizon 4 --end YYYY-MM-DD --note "Regime quantiles"
+python priceranger_lab.py eval --model lab_trend_trade.py --assets BTC --horizon 4 --end YYYY-MM-DD --note "Range band + trend trade"
 python priceranger_lab.py forward --model lab_quantile.py --assets BTC --horizon 4 --watch
+python priceranger_lab.py proof
 
 The CLI writes local files; the browser never executes model code or receives your member token.
 Use a reviewed model and an authorized development window. Synthetic demo data never mixes with these files.</pre></details>
-<footer>Lower interval score is better. A historical PASS requires a lower score than the paired published band and 88–92% coverage. This is not a return, trading advice, or a hosted attestation.</footer>
+<footer>Lower interval score is better. A historical PASS requires a lower score than the paired published band and 88–92% coverage. Trade results are net of the cost per side sealed with each order and settled on hourly highs and lows: evidence for your own decisions, not trading advice or a hosted attestation.</footer>
 </main><script>
 'use strict';
 const $ = id => document.getElementById(id);
@@ -92,6 +94,21 @@ const clamp = (n, lo, hi, fb) => Number.isFinite(n) ? Math.min(hi, Math.max(lo, 
 const opt = (el, value, text=value) => el.add(new Option(text,value));
 let state={runs:[],clocks:[],connection:{},errors:[]}, selected=null, follow=true, currentIssue=null, initialized=false;
 function metric(parent,label,text,cls=''){const e=make('div',null,'metric');e.append(make('small',label),make('b',text,cls));parent.append(e)}
+const VERDICT={collecting:'',proven:'That clears the attempt-adjusted bar over 10+ days.',early:'Above the attempt-adjusted bar, but over fewer than 10 days.',
+ below_bar:'t ≥ 2, but below the bar for this many attempts.',unproven:'Not proven.',negative:'Worse than the published band so far.'};
+const TRADE_VERDICT={...VERDICT,proven:'Makes money after costs, clearing the attempt-adjusted bar over 10+ days.',negative:'Losing money after costs so far.'};
+// A strategy's settled trades. Forward tracks carry a verdict against the attempt-adjusted bar; a replay does not.
+function strategyProof(s,label){const box=make('div',null,'proof');
+ box.append(make('strong',`${label} · ${s.orders} order${s.orders===1?'':'s'} · ${s.filled} filled · ${s.flat} flat${s.pending?` · ${s.pending} awaiting bars`:''}${s.overlapping?` · ${s.overlapping} overlapping fill${s.overlapping===1?'':'s'} left out`:''}`,
+  s.verdict==='proven'?'mint':s.mean_net_bps<0?'red':null));
+ if(!s.filled){box.append(make('p',s.orders?'No order has filled yet.':'Flat on every settled issue so far.','muted'));return box}
+ box.append(make('p',`Mean ${bps(s.mean_net_bps)} a trade after ${s.fee_bps_per_side==null?'each order’s sealed cost':`${s.fee_bps_per_side} bps a side`} · ${pct(s.win_pct)} winners · total ${skill(s.total_net_pct)} · long on ${pct(s.long_pct)} of fills · the market moved ${bps(s.mean_drift_bps)} over the same windows.`,'muted'));
+ box.append(make('p',s.t==null?`${s.days} trading day${s.days===1?'':'s'} so far. The day-level test needs at least 3.`
+  :`Net positive on ${s.days_positive} of ${s.days} days · mean ${bps(s.mean_daily_bps)} a day · day-level t = ${s.t.toFixed(2)}. ${s.verdict?TRADE_VERDICT[s.verdict]:'A development replay is not forward evidence.'}`,'muted'));
+ return box}
+function orderLine(v){const o=v.trade,r=v.trade_result;if(o.side==='flat')return 'Order: flat (no trade).';
+ return `Order: ${o.side.toUpperCase()} · ${o.entry==null?'market at the next bar’s open':`limit ${price(o.entry)}`} · take-profit ${price(o.take_profit)} · stop ${price(o.stop)} · ${v.fee_bps} bps a side → `+
+  (!r?'awaiting its bars.':!r.filled?'not filled.':`filled ${price(r.entry_price)} (${r.entry_bar_utc} bar), exit ${price(r.exit_price)} on ${r.exit_reason.replace('_','-')}, net ${bps(r.net_bps)}.`)}
 function table(parent,heads,rows){const t=make('table'),h=t.createTHead().insertRow();heads.forEach(k=>h.append(make('th',k)));
  const b=t.createTBody();rows.forEach(row=>{const tr=b.insertRow();row.forEach(v=>tr.append(make('td',v)))});parent.append(t)}
 function pick(el, values, preferred){empty(el);values.forEach(([v,t])=>opt(el,v,t));if(values.some(([v])=>v===preferred))el.value=preferred}
@@ -122,7 +139,7 @@ function renderEval(asset,h){
  for(const r of choices){const s=r.assets[asset].summary,b=make('button',null,'attempt');b.setAttribute('aria-pressed',String(r.id===selected));
    b.append(make('strong',r.note||r.model),make('small',`${r.model} · ${r.model_sha256.slice(0,9)}`),make('span',`${s.pass?'PASS':'MISS'} · ${skill(s.vs_band_pct)} · ${pct(s.coverage_pct)}`,s.pass?'mint':'red'));
    b.onclick=()=>{selected=r.id;follow=r===choices[0];renderEval(asset,h);renderClock(asset,h);renderNotes(asset,h);renderPlanner(asset,h)};list.append(b)}
- const r=choices.find(r=>r.id===selected);for(const id of ['metrics','plot','diagnostics','allassets'])empty($(id));
+ const r=choices.find(r=>r.id===selected);for(const id of ['metrics','plot','diagnostics','allassets','strategy'])empty($(id));
  $('comparison').textContent='';$('subtitle').textContent='';
  if(!r){$('title').textContent='No attempt on this asset and horizon yet';list.textContent='Run eval from a terminal or coding agent.';return}
  const {summary:s,series,diagnostics}=r.assets[asset];$('title').textContent=r.note||r.model;
@@ -133,7 +150,11 @@ function renderEval(asset,h){
  chart($('plot'),series);
  const older=choices.slice(choices.indexOf(r)+1).find(p=>{const prev=p.assets[asset].series;return prev.length===series.length&&p.source===r.source&&prev.every((x,i)=>x.target===series[i].target&&x.close===series[i].close&&x.published[0]===series[i].published[0]&&x.published[1]===series[i].published[1]&&x.anchor===series[i].anchor)});
  $('comparison').textContent=(older?`On identical receipts vs "${older.note||older.model}": ${(s.vs_band_pct-older.assets[asset].summary.vs_band_pct).toFixed(2)} percentage points of skill. `:'')+`Interval score: ${s.model_is.toFixed(3)} model / ${s.band_is.toFixed(3)} band. ${s.ewma_n}/${s.n} paired EWMA rows.`;
- table($('allassets'),['Asset','Rows','vs band','Coverage','Replay gate'],[...Object.entries(r.assets).map(([k,v])=>[k,v.summary]),['Pooled',r.summary]].map(([k,v])=>[k,v.n,skill(v.vs_band_pct),pct(v.coverage_pct),v.pass?'PASS':'MISS']));
+ if(s.strategy){$('strategy').append(strategyProof(s.strategy,'Strategy replay (development)'),
+  make('small','Each order trades from the first bar that opens after its anchor bar closes, as a forward seal does, and settles on hourly highs and lows after costs.'))}
+ const strat=Object.values(r.assets).some(v=>v.summary.strategy);
+ table($('allassets'),['Asset','Rows','vs band','Coverage','Replay gate',...(strat?['Fills','Net / trade']:[])],[...Object.entries(r.assets).map(([k,v])=>[k,v.summary]),['Pooled',r.summary]].map(([k,v])=>[k,v.n,skill(v.vs_band_pct),pct(v.coverage_pct),v.pass?'PASS':'MISS',
+  ...(strat?[v.strategy?String(v.strategy.filled):'—',v.strategy?bps(v.strategy.mean_net_bps):'—']:[])]));
  table($('diagnostics'),['Bucket','n','Above','Below','Coverage','vs band'],Object.entries(diagnostics).map(([k,v])=>[k,v.n,v.above,v.below,pct(v.coverage_pct),skill(v.vs_band_pct)]));
  const misses=series.filter(p=>p.miss);if(misses.length)table($('diagnostics'),['Breach (UTC)','Side','Realized close'],misses.map(p=>[p.target,p.miss,price(p.close)]));
 }
@@ -243,13 +264,14 @@ function renderClock(asset,h){
  const status=make('strong',null,'mint');status.id='countdown';left.append(status,make('p',`Issued ${issue.issued} · ${issue.backend||'model'}`,'muted'),make('code',issue.hash,'digest'));
  left.append(make('p',`${c.sealed} seals · ${c.settled} settled · ${c.graded} non-overlapping grades · coverage ${pct(c.coverage_pct)} · vs band ${skill(c.vs_band_pct)}`));
  left.append(make('small',`Published ${issue.published.map(price).join(' – ')} · candidate ${issue.candidate.map(price).join(' – ')} · outcome ${price(issue.close)}`));
- const t=(state.tracks||{})[c.model];
- if(t){const proof=make('div',null,'proof'),ready=t.t!=null&&t.days>=10&&t.t>=2;
+ if(issue.trade)left.append(make('p',orderLine(issue),'muted'));
+ const t=(state.tracks||{})[c.model],att=state.attempts||{count:1,bar_t:1.645};
+ if(t){const proof=make('div',null,'proof'),ready=t.verdict==='proven';
   proof.append(make('strong',`Whole track · ${t.assets} assets · ${t.graded} graded · vs band ${skill(t.vs_band_pct)} · coverage ${pct(t.coverage_pct)}`,ready?'mint':null));
   proof.append(make('p',t.t==null?`${t.days} settled day${t.days===1?'':'s'} so far. The day-level test needs at least 3.`
-   :`Better than the published band on ${t.days_better} of ${t.days} UTC days · mean ${skill(t.mean_daily_pct)} a day · day-level t = ${t.t.toFixed(2)}. `+
-   (ready?'That clears the usual bar (t ≥ 2 over 10+ days) for forward evidence.':'Not yet forward evidence: the usual bar is t ≥ 2 over 10+ days.'),'muted'));
-  proof.append(make('small','Each day counts once, so a burst of hours cannot pass for many wins. The test cannot see how many other models you tried before this one: count your attempts.'));
+   :`Better than the published band on ${t.days_better} of ${t.days} UTC days · mean ${skill(t.mean_daily_pct)} a day · day-level t = ${t.t.toFixed(2)}. ${VERDICT[t.verdict]||''}`,'muted'));
+  if(t.strategy)proof.append(strategyProof(t.strategy,'Strategy, sealed forward'));
+  proof.append(make('small',`Each day counts once, so a burst of hours cannot pass for many wins. ${att.count} attempt${att.count===1?'':'s'} in this workspace (every eval run, plus forward tracks of models never evaluated), so a track needs t ≥ ${att.bar_t.toFixed(2)} over 10+ days: a 5% false-positive rate split across the attempts.`));
   left.append(proof)}
  grid.append(left,plot);box.append(grid);chart(plot,[{published:[issue.anchor,issue.anchor],candidate:[issue.anchor,issue.anchor],close:issue.anchor},issue],true);tick();
  box.append(make('small','Local checksum and settlement link verified. The shaded cone illustrates the sealed bounds, not a predicted price path.'));
@@ -433,7 +455,7 @@ function renderPlanner(asset,h){
    ]);
    right.append(tw);
  }
- right.append(make('small',`Survival math: ${cfg.ddBudgetPct}% max drawdown budget ÷ 5 consecutive stops = ${plan.riskPerTradePct.toFixed(2)}% max account risk/trade (${plan.stopsToBudget} full stops at 100% size). Historical receipts store hourly closes (not intra-bar high/low wicks), so passive limit fills and stop/TP ordering are close-to-close proxies. Decision-support math only, not trading advice or automated execution.`));
+ right.append(make('small',`Survival math: ${cfg.ddBudgetPct}% max drawdown budget ÷ 5 consecutive stops = ${plan.riskPerTradePct.toFixed(2)}% max account risk/trade (${plan.stopsToBudget} full stops at 100% size). This planner replays closes, so its fills and stop/take-profit order are close-to-close proxies. To prove a rule, return it as a trade from your model: the forward clock seals it and settles it on hourly highs and lows after costs. Decision-support math only, not trading advice or automated execution.`));
  grid.append(left, right);
  box.append(grid);
 }
