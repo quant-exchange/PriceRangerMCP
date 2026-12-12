@@ -1,7 +1,6 @@
 # PriceRanger Model Lab with docker compose. From a clone of the repository:
 #
-#   docker compose build                                   # once; to update: git pull, then
-#                                                          #   LAB_REFRESH=$(date +%s) docker compose build
+#   docker compose build                                   # once; to update: git pull, then build again
 #   docker compose run --rm --service-ports lab demo       # offline synthetic demo, no token
 #   cp env.example .env                                    # then paste your member token into .env
 #   docker compose run --rm lab connect                    # check the token against REST and MCP
@@ -14,8 +13,6 @@ services:
   lab:
     build:
       context: .
-      args:
-        LAB_REFRESH: "${LAB_REFRESH:-0}"
     image: priceranger-lab
     command: serve
     working_dir: /workspace

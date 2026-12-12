@@ -31,12 +31,6 @@ elif [ -f .lab-managed ] && [ "$(cat .lab-managed)" != "$BUILD" ]; then
     echo "[lab] Updated the Model Lab files in /workspace to this image." \
          "$( [ -d "$backup" ] && echo "The previous copies of the files that changed are in $backup/." )" >&2
 fi
-# The starter models and band grader are site downloads, not repository files: give a mounted clone the image's copies.
-for name in starter_tree_model.py starter_neural_model.py priceranger_band_check.py; do
-    if [ ! -e "$name" ] && [ -f "$SHIPPED/$name" ]; then
-        cp "$SHIPPED/$name" "$name"
-    fi
-done
 
 usage() {
     cat <<'EOF'
