@@ -1,0 +1,9 @@
+[run]
+branch = True
+source = .
+omit = test_*.py
+patch = subprocess
+
+[report]
+show_missing = False
+skip_empty = True
