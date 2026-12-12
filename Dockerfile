@@ -8,7 +8,7 @@
 #
 # From a clone, with docker compose:   docker compose run --rm --service-ports lab demo
 # See README.md, "Run the Lab in Docker", for member tokens, updates and every command.
-FROM python:3.12-slim
+FROM python:3.13-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
