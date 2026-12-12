@@ -28,8 +28,8 @@ to pick them up.
 - Every push and pull request runs the test suite with coverage, CodeQL static analysis (Python and
   GitHub Actions workflows) and `pip-audit` over both requirements files. `pip-audit` also runs daily, so a
   newly published advisory turns the badge red even when no code changed.
-- Dependabot alerts on known vulnerabilities and proposes updates for the GitHub Actions, Python and
-  Docker dependencies.
+- Dependabot alerts on known vulnerabilities, opens security fixes for the Python dependencies, and keeps
+  the pinned GitHub Actions current.
 - Every workflow action is pinned to a full commit SHA, and workflows run with read-only tokens unless a
   job needs more.
 - The OpenSSF Scorecard runs weekly and on every push to `main`. Its public report is linked from the

@@ -611,7 +611,7 @@ def fingerprint(runs, ledger):
     try:
         marks.append((str(runs / 'notes'), (runs / 'notes').stat().st_mtime_ns))
     except OSError:
-        pass
+        pass  # No notes directory yet: nothing to fingerprint.
     for path in (runs / 'history.jsonl', runs / 'connection.json', runs / 'events.jsonl'):
         try:
             st = path.stat()
@@ -686,9 +686,11 @@ def serve(args, demo=False):
 
         def do_GET(self):
             if self.headers.get('Host', '').split(':')[0] not in ('127.0.0.1', 'localhost'):
-                return self.send_error(403)
+                self.send_error(403)
+                return
             if self.path not in assets and self.path not in (base + 'state', base + 'events'):
-                return self.send_error(404, 'Open the private loopback URL printed by the Lab CLI')
+                self.send_error(404, 'Open the private loopback URL printed by the Lab CLI')
+                return
             if self.path == base + 'events':
                 self.headers_for('text/event-stream')
                 revision = -1

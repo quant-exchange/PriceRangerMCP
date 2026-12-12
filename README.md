@@ -524,6 +524,6 @@ The badges at the top are live and link to their evidence:
 | **Tests** | The offline suite above on three Python versions, with a coverage report in each run's summary. |
 | **codecov** | Line and branch coverage from that same run, uploaded to Codecov with GitHub's OIDC identity (no stored secret), with per-file detail. |
 
-Dependabot also alerts on vulnerable dependencies and proposes updates, secret scanning blocks committed
+Dependabot also alerts on vulnerable dependencies and opens security fixes, secret scanning blocks committed
 keys, and every workflow action is pinned to a commit SHA. To report a vulnerability, see
 [SECURITY.md](SECURITY.md).
