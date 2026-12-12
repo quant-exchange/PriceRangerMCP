@@ -233,7 +233,8 @@ def fetch_universe() -> dict:
     """
     try:
         if UNIVERSE_PATH:
-            return json.loads(open(UNIVERSE_PATH).read())
+            with open(UNIVERSE_PATH, encoding="utf-8") as fh:
+                return json.load(fh)
         req = urllib.request.Request(UNIVERSE_URL,
                                      headers={"Accept": "application/json"})
         with urllib.request.urlopen(req, timeout=15) as resp:

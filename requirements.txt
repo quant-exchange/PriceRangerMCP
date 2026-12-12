@@ -17,8 +17,9 @@ langchain-openai~=1.6.0
 langchain-anthropic~=1.7.0
 
 # Pinned to the 1.2 line: the example uses the prebuilt create_react_agent,
-# deprecated since langgraph 1.0 and liable to be dropped in 2.x.
-langgraph~=1.2.11
+# deprecated since langgraph 1.0 and liable to be dropped in 2.x. The floor is
+# 1.2.14, the first release without GHSA-3fx2-cqw9-xr3c.
+langgraph~=1.2.14
 
 # priceranger_band_check.py needs only matplotlib besides the standard library, plus the
 # time-zone database that Windows does not ship.
