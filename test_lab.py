@@ -63,6 +63,20 @@ class ModelLabTests(unittest.TestCase):
             finally:
                 server.terminate()
 
+    def test_a_container_can_listen_on_all_interfaces_and_still_print_the_loopback_url(self):
+        # Inside Docker the published port arrives on the container's own interface, not its loopback.
+        with tempfile.TemporaryDirectory() as tmp, subprocess.Popen(
+            [sys.executable, str(lab.HERE / 'priceranger_lab.py'), 'serve', '--demo', '--bind', '0.0.0.0', '--port', '0'],
+            cwd=tmp, stdout=subprocess.PIPE, text=True,
+        ) as server:
+            try:
+                url = server.stdout.readline().strip().split()[-1]
+                self.assertTrue(url.startswith('http://127.0.0.1:'))
+                with urlopen(url, timeout=5) as page:
+                    self.assertEqual(page.status, 200)
+            finally:
+                server.terminate()
+
     def test_model_only_sees_settled_prefix_and_scores_non_overlapping_traded_targets(self):
         end = datetime(2025, 1, 18, tzinfo=timezone.utc)
         p = lab.synthetic_payload(4)

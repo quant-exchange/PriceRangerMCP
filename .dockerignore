@@ -1,0 +1,10 @@
+.git
+.env
+.env.*
+lab_runs/
+forward_ledger/
+__pycache__/
+*.pyc
+.venv/
+.vscode/
+docs/

@@ -1,0 +1,14 @@
+# The research stack the Model Lab image ships for building models. The Lab itself needs only the Python
+# standard library; these are the tools you build with. For a local install without Docker:
+#     pip install -r requirements-lab.txt
+#     pip install torch --index-url https://download.pytorch.org/whl/cpu     (or see pytorch.org)
+numpy>=1.26,<3
+pandas>=2.2,<4
+scipy>=1.13,<2
+scikit-learn>=1.5,<2
+xgboost>=2.1,<5
+lightgbm>=4.5,<5
+statsmodels>=0.14,<1
+arch>=7,<10
+jupyterlab>=4.2,<5
+ipykernel>=6.29,<8

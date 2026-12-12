@@ -23,6 +23,9 @@ bundled website wordmark without contacting an image or font service.
 
 ## Member workflow
 
+0. **Prefer Docker?** Every command below also runs as `docker compose run --rm lab <command>` (and the
+   dashboard as `docker compose up lab`) with the research stack preinstalled; the token goes in `.env`.
+   See README.md, "Run the Lab in Docker".
 1. Use Python 3.10+ and set your member token **in the CLI environment**, not in a model, prompt,
    task, command line, or browser. `PRICERANGER_TOKEN`, `PRICERANGER_API_TOKEN`, and
    `PRICERANGER_MCP_TOKEN` are supported by the timer. `connect` really reads the REST asset
