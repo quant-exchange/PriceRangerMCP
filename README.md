@@ -139,7 +139,8 @@ return {"lo": lo, "hi": hi, "trade": {"side": "long", "entry": None, "take_profi
   the same timing and settlement; only the sealed forward record is evidence.
 
 [`lab_trend_trade.py`](lab_trend_trade.py) is a worked example with notes: a range from each hour's
-high and low, and a trend-following trade. It shows the contract, not an edge.
+high and low, and a trend-following trade. It shows the contract, not an edge. The Step 3 screenshot
+above shows a sealed order, its settlement after costs and the strategy proof on the forward clock.
 
 ---
 
@@ -170,6 +171,8 @@ open, high, low, close and volume (`ohlcv_columns`); `bars` keeps the closes onl
 Every model also ships a notes file beside it, `my_first_model.md`, with two sections:
 **`## Plain English`** (what it does, why it might work, where it should fail, no formulas) and
 **`## The math`** (inputs and their timing, target, estimator, calibration, assumptions, in LaTeX).
+![Model Lab notes: plain English and the math, pinned to the model version](docs/img/model_lab_notes.webp)
+
 `eval` and `forward` pin the notes to the exact model version, and the Lab shows them beside the
 evidence in a scrolling panel, one tab per section, with the LaTeX drawn as readable math (hover a
 formula for its source) and a third tab holding the raw file. They are written for two readers: a person
