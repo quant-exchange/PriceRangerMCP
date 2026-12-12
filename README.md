@@ -4,6 +4,7 @@
 [![CodeQL](https://github.com/quant-exchange/PriceRangerMCP/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/quant-exchange/PriceRangerMCP/actions/workflows/codeql.yml)
 [![Dependency audit](https://github.com/quant-exchange/PriceRangerMCP/actions/workflows/dependency-audit.yml/badge.svg?branch=main)](https://github.com/quant-exchange/PriceRangerMCP/actions/workflows/dependency-audit.yml)
 [![Tests](https://github.com/quant-exchange/PriceRangerMCP/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/quant-exchange/PriceRangerMCP/actions/workflows/tests.yml)
+[![codecov](https://codecov.io/gh/quant-exchange/PriceRangerMCP/graph/badge.svg)](https://codecov.io/gh/quant-exchange/PriceRangerMCP)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 > [!WARNING]
@@ -503,7 +504,8 @@ All tests run offline on synthetic fixtures: covering causal replay cutoffs, pai
 local SHA-256 tamper detection, Model Lab UI serving, and all 13 MCP contract checks.
 
 The Tests workflow runs the same suite on Python 3.10, 3.12 and 3.13 for every push and pull request,
-with branch coverage that also follows the Lab's own subprocesses. To see the same report locally:
+with branch coverage that also follows the Lab's own subprocesses, and publishes it to Codecov. To see
+the same report locally:
 
 ```bash
 pip install coverage
@@ -520,6 +522,7 @@ The badges at the top are live and link to their evidence:
 | **CodeQL** | GitHub's static analysis over the Python code and the workflow files, on every push, every pull request and weekly. Findings land in the Security tab. |
 | **Dependency audit** | `pip-audit` (PyPA) checks `requirements.txt` and `requirements-lab.txt` against known vulnerabilities on every push and daily. |
 | **Tests** | The offline suite above on three Python versions, with a coverage report in each run's summary. |
+| **codecov** | Line and branch coverage from that same run, uploaded to Codecov with GitHub's OIDC identity (no stored secret), with per-file detail. |
 
 Dependabot also alerts on vulnerable dependencies and proposes updates, secret scanning blocks committed
 keys, and every workflow action is pinned to a commit SHA. To report a vulnerability, see
