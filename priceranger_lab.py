@@ -656,12 +656,23 @@ class Feed:
         self.marks, self.swept = marks, started
 
 
+def request_host(value):
+    """The host part of a Host header, lower-cased: `name:port`, `name`, `[v6]:port` or `[v6]`."""
+    host = (value or '').strip().lower()
+    if host.startswith('['):
+        end = host.find(']')
+        return host[:end + 1] if end != -1 else host
+    return host.split(':')[0]
+
+
 def serve(args, demo=False):
     feed = Feed(args.runs_dir, args.ledger_dir, demo)
     # Loopback only by default. The Host check exists to stop a rebinding attack from a web page
-    # reaching this dashboard, so it is widened by naming hosts rather than switched off.
+    # reaching this dashboard, so it is widened by naming hosts rather than switched off. Names are
+    # compared lower-cased: browsers send the host as typed, so `--allow-hosts NAS.local` has to match
+    # a request for `nas.local`.
     allowed_hosts = {'127.0.0.1', 'localhost'} | {
-        h.strip() for h in str(getattr(args, 'allow_hosts', '') or '').split(',') if h.strip()}
+        h.strip().lower() for h in str(getattr(args, 'allow_hosts', '') or '').split(',') if h.strip()}
     key = secrets.token_urlsafe(24)
     base = f'/{key}/'
     wordmark = 'pricerangerai-wordmark.png'
@@ -689,7 +700,7 @@ def serve(args, demo=False):
             self.end_headers()
 
         def do_GET(self):
-            if self.headers.get('Host', '').split(':')[0] not in allowed_hosts:
+            if request_host(self.headers.get('Host')) not in allowed_hosts:
                 self.send_error(403)
                 return
             if self.path not in assets and self.path not in (base + 'state', base + 'events'):
