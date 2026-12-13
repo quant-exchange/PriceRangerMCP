@@ -108,6 +108,21 @@ class ModelLabTests(unittest.TestCase):
         self.assertEqual(lab.summary(before)['vs_band_pct'], 0)
         self.assertFalse(lab.summary(before)['pass'])
 
+    def test_a_model_that_hands_back_the_published_band_is_counted_as_a_fallback(self):
+        # Returning the band untouched is indistinguishable from never running unless the grader
+        # says so: without this, vs_band_pct 0.0 with fallbacks 0 reads as a perfect tie.
+        end = datetime(2025, 1, 18, tzinfo=timezone.utc)
+        p = lab.synthetic_payload(4)
+
+        class Echo:
+            @staticmethod
+            def predict_live(payload, anchor, lo, hi, target):
+                return {'lo': lo, 'hi': hi}
+
+        rows = lab.evaluate(p, Echo, end, 1000, 7)
+        self.assertTrue(rows)
+        self.assertTrue(all(r['fallback'] for r in rows))
+
     def test_missing_ewma_uses_only_paired_rows_and_bad_prediction_is_not_a_pass(self):
         p = lab.synthetic_payload(1)
         p['rows'][-1][6:8] = [None, None]

@@ -270,7 +270,13 @@ def evaluate(payload, model, end, points, warmup_days, fee_bps=None):
                        'close': y, 'miss': 'below' if y < pl else 'above' if y > ph else None,
                        'model_is': timer.interval_score(pl, ph, y, anchor),
                        'band_is': timer.interval_score(lo, hi, y, anchor), 'ewma_is': es,
-                       'fallback': str(pred.get('backend', '')).startswith('fallback')})
+                       # Three ways to be a no-op: the model says so, its backend says so, or it
+                       # handed back the published band untouched. Without the last one a model
+                       # that never ran reports vs_band_pct 0.0 and fallbacks 0, which reads as a
+                       # perfect tie against the grader.
+                       'fallback': bool(pred.get('fallback'))
+                                   or str(pred.get('backend', '')).startswith('fallback')
+                                   or (pl == lo and ph == hi)})
         if pred.get('trade') is not None:
             # Decided when the anchor bar closed, as a forward seal is: the order trades from the next bar's open.
             order = timer.check_trade(pred['trade'], anchor)
