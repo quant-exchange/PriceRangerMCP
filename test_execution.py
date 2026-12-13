@@ -1,0 +1,310 @@
+"""Execution feedback: bot reports in priceranger.execution.v1, the hash-chained ledger, the three-way
+reconciliation (replay -> sealed clock -> account) and the read-only Alpaca adapter."""
+import argparse
+import contextlib
+import io
+import json
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import lab_alpaca
+import lab_execution as ex
+import priceranger_lab as lab
+
+HERE = Path(__file__).resolve().parent
+NOW = datetime(2026, 12, 13, 16, 0, tzinfo=timezone.utc)
+SEAL = 'ab' * 32
+
+
+def event(event_type, event_id, **fields):
+    return {'schema': ex.SCHEMA, 'bot': 'bot1', 'event_id': event_id, 'type': event_type, 'account': 'paper',
+            'venue': 'Alpaca', 'asset': 'btc', **fields}
+
+
+def round_trip(prefix='t', seal=None, entry_price=100.0, exit_price=101.0):
+    order = {'trade_id': prefix, 'side': 'buy', 'role': 'entry', 'kind': 'limit', 'qty': 2, 'limit_price': 100.0}
+    if seal:
+        order['seal'] = seal
+    return [event('order', f'{prefix}-o1', at_utc='2026-12-13T14:00:00Z', order_id=f'{prefix}-A', **order),
+            event('fill', f'{prefix}-f1', at_utc='2026-12-13T14:05:00Z', order_id=f'{prefix}-A', qty=2, price=entry_price,
+                  fee=0.5),
+            event('order', f'{prefix}-o2', at_utc='2026-12-13T15:00:00Z', order_id=f'{prefix}-B', trade_id=prefix,
+                  side='sell', role='exit', kind='market', qty=2, reason='time', **({'seal': seal} if seal else {})),
+            event('fill', f'{prefix}-f2', at_utc='2026-12-13T15:00:01Z', order_id=f'{prefix}-B', qty=2, price=exit_price,
+                  fee=0.5)]
+
+
+def write_inbox(root, lines, bot='bot1', tail=''):
+    path = Path(root) / bot / 'inbox.jsonl'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open('a', encoding='utf-8') as f:
+        f.write(''.join(json.dumps(line) + '\n' for line in lines) + tail)
+    return path
+
+
+def no_proof(days):
+    return {'days': len(days), 'days_positive': 0, 'mean_daily_bps': None, 't': None}
+
+
+class ExecutionLedgerTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+
+    def rejected(self):
+        path = self.root / 'bot1' / 'rejected.jsonl'
+        return [json.loads(line)['error'] for line in path.read_text().splitlines()] if path.exists() else []
+
+    def test_ingest_validates_chains_and_is_idempotent(self):
+        bad = [event('fill', 'early', at_utc='2026-12-13T14:00:00Z', order_id='NOPE', qty=1, price=1),
+               event('cancel', 'secret', at_utc='2026-12-13T14:00:00Z', order_id='t-A', meta={'apiKey': 'x'}),
+               event('order', 'future', at_utc='2026-12-14T14:00:00Z', order_id='F', trade_id='F', side='buy',
+                     role='entry', kind='market', qty=1),
+               event('order', 'extra', at_utc='2026-12-13T14:00:00Z', order_id='X', trade_id='X', side='buy',
+                     role='entry', kind='market', qty=1, leverage=10)]
+        write_inbox(self.root, round_trip() + bad, tail='{"half a line')
+        counts = ex.ingest(self.root, now=NOW)['bot1']
+        self.assertEqual((counts['accepted'], counts['rejected']), (4, 4))
+        self.assertEqual(counts['partial_bytes'], len('{"half a line'))
+        errors = self.rejected()
+        self.assertTrue(any('report the order before' in e for e in errors))
+        self.assertTrue(any('credential' in e for e in errors))
+        self.assertTrue(any('future' in e for e in errors))
+        self.assertTrue(any('unknown field' in e for e in errors))
+        events, problem = ex.read_ledger(self.root / 'bot1' / 'ledger.jsonl')
+        self.assertIsNone(problem)
+        self.assertEqual([(e['venue'], e['asset']) for e in events][0], ('alpaca', 'BTC'))
+        # The bot finishes its (still invalid) line, then re-sends one fill: nothing is counted twice.
+        with (self.root / 'bot1' / 'inbox.jsonl').open('a', encoding='utf-8') as f:
+            f.write('"}\n')
+        write_inbox(self.root, [round_trip()[1]])
+        again = ex.ingest(self.root, now=NOW)['bot1']
+        self.assertEqual((again['accepted'], again['duplicate'], again['rejected']), (0, 1, 1))
+        reused = dict(round_trip()[1], price=99)
+        self.assertEqual(ex.ingest(self.root, 'bot1', [json.dumps(reused)], now=NOW)['bot1']['rejected'], 1)
+        self.assertIn('already used for a different event', self.rejected()[-1])
+
+    def test_hostile_lines_are_refused_without_stopping_the_inbox(self):
+        good = round_trip()
+        hostile = ['{"schema": "priceranger.execution.v1", "bot": "bot1", "event_id": "n", "type": "order", '
+                   '"account": "paper", "venue": "v", "asset": "BTC", "at_utc": "2026-12-13T14:00:00Z", '
+                   '"order_id": "N", "trade_id": "N", "side": "buy", "role": "entry", "kind": "market", '
+                   '"qty": 1, "meta": {"spread": NaN}}',
+                   json.dumps(dict(good[0], event_id=['a'])),
+                   json.dumps(dict(good[0], event_id='big', order_id='BIG', qty=10 ** 400)),
+                   json.dumps(dict(good[0], event_id='tiny', order_id='TINY', qty=1e-200)),
+                   '[' * 3000 + ']' * 3000]
+        path = self.root / 'bot1' / 'inbox.jsonl'
+        path.parent.mkdir(parents=True)
+        path.write_text('\n'.join(hostile + [json.dumps(line) for line in good]) + '\n')
+        counts = ex.ingest(self.root, now=NOW)['bot1']
+        self.assertEqual((counts['accepted'], counts['rejected']), (4, len(hostile)))
+        self.assertEqual(int((self.root / 'bot1' / '.inbox.offset').read_text()), path.stat().st_size)
+        report = ex.reconcile(self.root, {}, no_proof, lambda t, d: 'collecting')
+        json.dumps(report, allow_nan=False)
+
+    def test_one_broken_bot_never_stops_another(self):
+        ex.ingest(self.root, 'bot1', [json.dumps(line) for line in round_trip()], now=NOW)
+        path = self.root / 'bot1' / 'ledger.jsonl'
+        path.write_text(path.read_text().replace('"seq":2', '"seq":7'))
+        write_inbox(self.root, [dict(line, bot='bot2') for line in round_trip()], bot='bot2')
+        report = ex.ingest(self.root, now=NOW)
+        self.assertIn('broken ledger', report['bot1']['error'])
+        self.assertEqual(report['bot2']['accepted'], 4)
+
+    def test_a_changed_ledger_is_reported_and_never_extended(self):
+        ex.ingest(self.root, 'bot1', [json.dumps(line) for line in round_trip()], now=NOW)
+        path = self.root / 'bot1' / 'ledger.jsonl'
+        lines = path.read_text().splitlines()
+        edited = json.loads(lines[1])
+        edited['event']['price'] = 90.0
+        lines[1] = json.dumps(edited)
+        path.write_text('\n'.join(lines) + '\n')
+        _, problem = ex.read_ledger(path)
+        self.assertIn('line 2', problem)
+        self.assertIn('broken ledger', ex.ingest(self.root, 'bot1', [], now=NOW)['bot1']['error'])
+        report = ex.reconcile(self.root, {}, no_proof, lambda t, d: 'collecting')
+        self.assertFalse(report['bots']['bot1']['intact'])
+        self.assertEqual(len(report['errors']), 1)
+
+    def test_unsealed_trades_are_account_results_not_model_evidence(self):
+        ex.ingest(self.root, 'bot1', [json.dumps(line) for line in round_trip()], now=NOW)
+        report = ex.reconcile(self.root, {}, no_proof, lambda t, d: 'collecting')
+        account = report['bots']['bot1']['accounts']['paper']
+        self.assertEqual(account['sealed']['trades'], 0)
+        self.assertEqual(account['unsealed']['closed'], 1)
+        # +100 bps gross less 1.0 of fees on a 200 entry: +50 bps net.
+        self.assertAlmostEqual(account['unsealed']['mean_net_bps'], 50.0)
+        unknown = round_trip('u', seal=SEAL)
+        ex.ingest(self.root, 'bot1', [json.dumps(line) for line in unknown], now=NOW)
+        report = ex.reconcile(self.root, {}, no_proof, lambda t, d: 'collecting')
+        self.assertEqual(report['bots']['bot1']['accounts']['paper']['unknown_seals'], 1)
+
+    def test_a_sealed_trade_is_reconciled_against_its_clock(self):
+        clock = {'filled': True, 'entry_price': 99.9, 'net_bps': 80.0}
+        issue = {'sha256': SEAL, 'issued_at_utc': '2026-12-13T14:00:30+00:00', 'fee_bps_per_side': 25.0,
+                 'trade': {'side': 'long', 'entry': 99.95, 'take_profit': None, 'stop': None}}
+        ex.ingest(self.root, 'bot1', [json.dumps(line) for line in round_trip(seal=SEAL)], now=NOW)
+        report = ex.reconcile(self.root, {SEAL: {'track': 'm-123_h4', 'issue': issue, 'clock': clock}}, no_proof,
+                              lambda t, d: 'collecting')
+        account = report['bots']['bot1']['accounts']['paper']
+        sealed = account['sealed']
+        self.assertEqual((sealed['trades'], sealed['closed'], sealed['fill_agreement']), (1, 1, {'both': 1}))
+        self.assertAlmostEqual(sealed['entry_slippage_bps'], (100.0 / 99.95 - 1) * 1e4)
+        self.assertAlmostEqual(sealed['shortfall_bps'], 80.0 - 50.0)
+        self.assertEqual(sealed['fee_assumed_bps'], 25.0)
+        self.assertEqual(list(account['tracks']), ['m-123_h4'])
+        self.assertAlmostEqual(sealed['latency_seconds'], 270.0)
+
+    def test_the_schema_file_matches_the_validator(self):
+        schema = json.loads((HERE / 'execution_v1.schema.json').read_text())
+        by_type = {v['properties']['type']['const']: v for v in schema['oneOf']}
+        self.assertEqual(set(by_type), set(ex.EVENT_TYPES))
+        for kind, (required, optional) in ex.FIELDS.items():
+            variant = by_type[kind]
+            self.assertEqual(set(variant['required']), set(ex.COMMON) | set(required))
+            self.assertEqual(set(variant['properties']), set(ex.COMMON) | set(required) | set(optional))
+        self.assertEqual(by_type['order']['properties']['kind']['enum'], list(ex.KINDS))
+
+
+class LabIntegrationTests(unittest.TestCase):
+    def test_demo_bot_and_cli_report_through_the_lab(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            args = argparse.Namespace(runs_dir=root / 'lab_runs', ledger_dir=root / 'forward_ledger',
+                                      exec_dir=root / 'executions')
+            lab.seed_demo(args)
+            state = lab.snapshot(args.runs_dir, args.ledger_dir,
+                                 lab.inventory(args.runs_dir, args.ledger_dir, args.exec_dir), True, args.exec_dir)
+            self.assertEqual(state['errors'], [])
+            bot = state['executions']['bots']['synthetic-demo-bot']
+            self.assertTrue(bot['intact'])
+            trade = bot['recent'][0]
+            self.assertEqual(trade['link'], 'sealed')
+            if trade['status'] == 'closed':
+                self.assertAlmostEqual(trade['shortfall_bps'], trade['clock_net_bps'] - trade['net_bps'])
+            inbox = root / 'bot.jsonl'
+            inbox.write_text(''.join(json.dumps({**line, 'at_utc': line['at_utc'].replace('2026-12-13', '2025-01-02')})
+                                     + '\n' for line in round_trip()))
+            common = ['--runs-dir', str(args.runs_dir), '--exec-dir', str(args.exec_dir)]
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(lab.main(['exec', 'ingest', '--bot', 'bot1', '--file', str(inbox)] + common), 0)
+                self.assertEqual(lab.main(['exec', 'verify'] + common), 0)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(lab.main(['exec', 'report', '--ledger-dir', str(args.ledger_dir)] + common), 0)
+            report = json.loads(out.getvalue())
+            self.assertEqual(sorted(report['executions']['bots']), ['bot1', 'synthetic-demo-bot'])
+
+
+def alpaca_order(order_id, side, filled_qty, price, status='filled', client='', kind='market', created='2026-12-12T14:00:00.123456789Z',
+                 filled_at='2026-12-12T14:01:00.5Z', symbol='BTC/USD', asset_class='crypto', qty=None, **extra):
+    return {'id': order_id, 'client_order_id': client, 'symbol': symbol, 'asset_class': asset_class, 'side': side,
+            'type': kind, 'qty': str(qty if qty is not None else filled_qty), 'filled_qty': str(filled_qty),
+            'filled_avg_price': str(price) if price else None, 'status': status, 'created_at': created,
+            'submitted_at': created, 'filled_at': filled_at if filled_qty else None, 'updated_at': filled_at,
+            'canceled_at': filled_at if status == 'canceled' else None, 'expired_at': None, 'failed_at': None,
+            'limit_price': None, 'stop_price': None, 'legs': None, **extra}
+
+
+class FakeAlpaca:
+    def __init__(self, orders):
+        self.orders, self.requests = orders, []
+
+    def __call__(self, request, timeout=None):
+        self.requests.append((request.get_method(), request.full_url, dict(request.header_items())))
+        body = json.dumps(self.orders if '/v2/orders' in request.full_url else []).encode()
+        return contextlib.closing(io.BytesIO(body))
+
+
+class AlpacaAdapterTests(unittest.TestCase):
+    ENV = {'APCA_API_KEY_ID': 'PKTESTKEY', 'APCA_API_SECRET_KEY': 'not-a-real-secret'}
+
+    def orders(self):
+        parent = alpaca_order('p1', 'buy', 0.5, 100.0, client=f'pr-{SEAL}-entry', kind='limit', limit_price='100',
+                              order_class='bracket')
+        parent['legs'] = [alpaca_order('tp1', 'sell', 0.5, 101.0, kind='limit', limit_price='101',
+                                       created='2026-12-12T14:01:00Z', filled_at='2026-12-12T15:00:00Z'),
+                          alpaca_order('sl1', 'sell', 0, None, status='canceled', kind='stop', stop_price='99',
+                                       qty=0.5, created='2026-12-12T14:01:00Z', filled_at='2026-12-12T15:00:00Z')]
+        return [parent,
+                alpaca_order('u1', 'buy', 3, 200.0, symbol='NVDA', asset_class='us_equity', created='2026-12-12T16:00:00Z',
+                             filled_at='2026-12-12T16:00:02Z'),
+                alpaca_order('u2', 'sell', 3, 202.0, symbol='NVDA', asset_class='us_equity', created='2026-12-12T17:00:00Z',
+                             filled_at='2026-12-12T17:00:01Z'),
+                alpaca_order('n1', 'buy', 0, None, status='canceled', qty=None, notional='50'),
+                alpaca_order('r1', 'buy', 0, None, status='rejected', qty=1, symbol='ETH/USD'),
+                alpaca_order('o1', 'buy', 1, 5.0, symbol='SPY250117C00500000', asset_class='us_option')]
+
+    def test_sync_only_reads_links_seals_and_is_idempotent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = FakeAlpaca(self.orders())
+            result = lab_alpaca.sync(tmp, 'alpaca-paper', days=3, crypto_fee_bps=25, env=self.ENV, opener=fake, now=NOW)
+            self.assertEqual(result['account'], 'paper')
+            self.assertEqual(result['rejected'], 0)
+            self.assertTrue(fake.requests)
+            for method, url, headers in fake.requests:
+                self.assertEqual(method, 'GET')
+                self.assertTrue(url.startswith('https://paper-api.alpaca.markets/v2/orders?'))
+                self.assertIn('status=closed', url)
+            ledger = (Path(tmp) / 'alpaca-paper' / 'ledger.jsonl').read_text()
+            self.assertNotIn('not-a-real-secret', ledger)
+            self.assertNotIn('PKTESTKEY', ledger)
+            events, problem = ex.read_ledger(Path(tmp) / 'alpaca-paper' / 'ledger.jsonl')
+            self.assertIsNone(problem)
+            orders = {e['order_id']: e for e in events if e['type'] == 'order'}
+            self.assertNotIn('n1', orders)                       # notional and never filled: no quantity
+            self.assertNotIn('o1', orders)                       # options are outside the PriceRanger universe
+            self.assertEqual((orders['p1']['seal'], orders['p1']['role']), (SEAL, 'entry'))
+            self.assertEqual((orders['tp1']['role'], orders['tp1']['reason'], orders['tp1']['seal']), ('exit', 'take_profit', SEAL))
+            self.assertEqual((orders['u1']['role'], orders['u2']['role']), ('entry', 'exit'))
+            self.assertEqual(orders['u1']['trade_id'], orders['u2']['trade_id'])
+            self.assertEqual(orders['p1']['asset'], 'BTC')
+            fills = {e['order_id']: e for e in events if e['type'] == 'fill'}
+            self.assertAlmostEqual(fills['p1']['fee'], 0.5 * 100 * 25e-4)
+            self.assertEqual(fills['u1']['fee'], 0.0)
+            self.assertIn('r1', {e['order_id'] for e in events if e['type'] == 'reject'})
+            self.assertIn('sl1', {e['order_id'] for e in events if e['type'] == 'cancel'})
+            again = lab_alpaca.sync(tmp, 'alpaca-paper', days=3, crypto_fee_bps=25, env=self.ENV, opener=fake, now=NOW)
+            self.assertEqual((again['accepted'], again['rejected']), (0, 0))
+            report = ex.reconcile(tmp, {}, no_proof, lambda t, d: 'collecting')
+            account = report['bots']['alpaca-paper']['accounts']['paper']
+            self.assertEqual(account['unknown_seals'], 1)        # sealed elsewhere: counted, not evidence here
+            self.assertEqual(account['unsealed']['closed'], 2)
+            with self.assertRaisesRegex(ValueError, 'already reports a paper account'):
+                lab_alpaca.sync(tmp, 'alpaca-paper', account='live', env=self.ENV, opener=fake, now=NOW)
+
+    def test_an_unlabelled_bracket_is_one_trade_without_a_phantom_leg(self):
+        parent = alpaca_order('p', 'buy', 2, 100.0, symbol='AAPL', asset_class='us_equity', kind='limit',
+                              limit_price='100', created='2026-12-12T14:00:00Z', filled_at='2026-12-12T14:00:05Z')
+        parent['legs'] = [alpaca_order('tp', 'sell', 2, 101.0, symbol='AAPL', asset_class='us_equity', kind='limit',
+                                       limit_price='101', created='2026-12-12T14:00:05Z',
+                                       filled_at='2026-12-12T15:00:00.1Z'),
+                          alpaca_order('sl', 'sell', 0, None, status='canceled', qty=2, symbol='AAPL',
+                                       asset_class='us_equity', kind='stop', stop_price='99',
+                                       created='2026-12-12T14:00:05Z', filled_at='2026-12-12T15:00:00.3Z')]
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = FakeAlpaca([parent])
+            lab_alpaca.sync(tmp, 'bracket', days=3, env=self.ENV, opener=fake, now=NOW)
+            again = lab_alpaca.sync(tmp, 'bracket', days=3, env=self.ENV, opener=fake, now=NOW)
+            self.assertEqual((again['accepted'], again['rejected']), (0, 0))
+            events, _ = ex.read_ledger(Path(tmp) / 'bracket' / 'ledger.jsonl')
+            trades = ex.build_trades(events)
+            self.assertEqual([(t['trade_id'], t['status']) for t in trades], [('AAPL-1', 'closed')])
+            state = json.loads((Path(tmp) / 'bracket' / '.alpaca.json').read_text())
+            self.assertEqual(state['positions'], {'AAPL': 0.0})
+
+    def test_keys_come_from_the_environment_and_live_is_explicit(self):
+        with self.assertRaisesRegex(ValueError, 'APCA_API_KEY_ID'):
+            lab_alpaca.credentials({})
+        self.assertEqual(lab_alpaca.credentials({'ALPACA_API_KEY': 'a', 'ALPACA_SECRET_KEY': 'b'}), ('a', 'b'))
+        self.assertEqual(lab_alpaca.default_account({}), 'paper')
+        self.assertEqual(lab_alpaca.default_account({'ALPACA_PAPER_TRADE': 'false'}), 'live')
+        self.assertEqual(lab_alpaca.stamp('2023-12-12T22:36:51.337711497Z'), '2023-12-12T22:36:51.337711+00:00')
+
+
+if __name__ == '__main__':
+    unittest.main()

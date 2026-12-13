@@ -512,7 +512,7 @@ class ModelLabTests(unittest.TestCase):
             with patch('sys.stdout') as out:
                 self.assertEqual(lab.main(['proof', '--runs-dir', str(args.runs_dir), '--ledger-dir', str(args.ledger_dir)]), 0)
             printed = json.loads(''.join(call.args[0] for call in out.write.call_args_list))
-            self.assertEqual(set(printed), {'attempts', 'tracks', 'errors'})
+            self.assertEqual(set(printed), {'attempts', 'tracks', 'executions', 'errors'})
 
     def test_connection_status_requires_successful_reads_not_token_presence(self):
         with tempfile.TemporaryDirectory() as tmp:

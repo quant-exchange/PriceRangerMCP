@@ -6,6 +6,7 @@ __pycache__/
 .pytest_cache/
 lab_runs/
 forward_ledger/
+executions/
 private_models/
 
 # The Docker image's marker and backups in a workspace it manages.
