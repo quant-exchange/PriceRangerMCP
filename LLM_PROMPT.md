@@ -26,9 +26,11 @@ Two contract details catch most first models:
 - The payload ends **before** the anchor bar, so the anchor's own receipt is absent. Take the band from
   the `live_band_lo`/`live_band_hi` arguments; looking for it in `rows` is the usual reason a model
   quietly returns the published band.
-- If the model does return the published band unchanged, label it — `"backend": "fallback_short_history"`
-  or `"fallback": true`. The grader counts those as fallbacks; without the label a model that never ran
-  reports `vs_band_pct: 0.0` with `fallbacks: 0`, which reads exactly like a perfect tie.
+- If the model cannot answer (not enough history, an asset it does not cover), label it:
+  `"backend": "fallback_short_history"` or `"fallback": true`. Those count as fallbacks, and a high
+  count means the run measured little. Deliberately returning the published band is different: it is
+  a legitimate design (keep the band, decide the trade), it is reported as `SAME AS BAND`, and a run
+  where every row is one says so instead of leaving a 0.00% tie to be read as a result.
 
 ## Member workflow
 
