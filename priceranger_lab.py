@@ -270,7 +270,12 @@ def evaluate(payload, model, end, points, warmup_days, fee_bps=None):
                        'close': y, 'miss': 'below' if y < pl else 'above' if y > ph else None,
                        'model_is': timer.interval_score(pl, ph, y, anchor),
                        'band_is': timer.interval_score(lo, hi, y, anchor), 'ewma_is': es,
-                       'fallback': str(pred.get('backend', '')).startswith('fallback')})
+                       # Declared fallbacks only: the model says so, or its backend says so. A model that
+                       # deliberately keeps the published band and decides the trade instead is not a
+                       # fallback, so an exact passthrough is reported separately as `unchanged`.
+                       'fallback': bool(pred.get('fallback'))
+                                   or str(pred.get('backend', '')).startswith('fallback'),
+                       'unchanged': pl == lo and ph == hi})
         if pred.get('trade') is not None:
             # Decided when the anchor bar closed, as a forward seal is: the order trades from the next bar's open.
             order = timer.check_trade(pred['trade'], anchor)
@@ -316,10 +321,17 @@ def summary(rows):
            'coverage_gate': 88 <= coverage <= 92, 'pass': model < band and 88 <= coverage <= 92,
            'above': sum(r['miss'] == 'above' for r in rows), 'below': sum(r['miss'] == 'below' for r in rows),
            'fallbacks': sum(r['fallback'] for r in rows), 'ewma_n': len(ewma),
+           'unchanged': sum(bool(r.get('unchanged')) for r in rows),
            'vs_ewma_pct': 100 * (1 - sum(r['model_is'] for r in ewma) / sum(r['ewma_is'] for r in ewma)) if ewma else None}
     if any('trade' in r for r in rows):
         out['strategy'] = trade_summary([r['trade'] for r in rows if r.get('trade')],
                                         pending=sum('trade' in r and r['trade'] is None for r in rows))
+    # An exact copy of the band is a legitimate answer, but a run where every row is one measured
+    # nothing about the candidate: it is the band grading itself. Say so instead of leaving a 0.00%
+    # tie to be mistaken for a result.
+    if out['unchanged'] == n and 'strategy' not in out:
+        out['note'] = ('range identical to the published band in every row: this run measured nothing '
+                       'beyond the band itself')
     return out
 
 

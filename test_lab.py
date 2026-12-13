@@ -126,6 +126,42 @@ class ModelLabTests(unittest.TestCase):
         self.assertEqual(lab.summary(before)['vs_band_pct'], 0)
         self.assertFalse(lab.summary(before)['pass'])
 
+    def test_a_model_that_hands_back_the_published_band_is_reported_as_unchanged(self):
+        # Keeping the band is a legitimate answer (a "keep the band, decide the trade" model does exactly
+        # that), so an exact copy is not a fallback: it is reported as unchanged, and a run where every
+        # row is one says so instead of leaving a 0.00% tie to be read as a result.
+        end = datetime(2025, 1, 18, tzinfo=timezone.utc)
+        p = lab.synthetic_payload(4)
+
+        class Echo:
+            @staticmethod
+            def predict_live(payload, anchor, lo, hi, target):
+                return {'lo': lo, 'hi': hi}
+
+        rows = lab.evaluate(p, Echo, end, 1000, 7)
+        self.assertTrue(rows)
+        self.assertTrue(all(r['unchanged'] for r in rows))
+        self.assertFalse(any(r['fallback'] for r in rows))
+        s = lab.summary(rows)
+        self.assertEqual(s['unchanged'], s['n'])
+        self.assertEqual(s['fallbacks'], 0)
+        self.assertFalse(s['pass'])
+        self.assertIn('measured nothing', s['note'])
+
+    def test_a_declared_fallback_is_still_counted_as_one(self):
+        end = datetime(2025, 1, 18, tzinfo=timezone.utc)
+        p = lab.synthetic_payload(4)
+
+        class Declared:
+            @staticmethod
+            def predict_live(payload, anchor, lo, hi, target):
+                return {'lo': lo, 'hi': hi, 'backend': 'fallback_short_history'}
+
+        rows = lab.evaluate(p, Declared, end, 1000, 7)
+        self.assertTrue(rows)
+        self.assertTrue(all(r['fallback'] for r in rows))
+        self.assertEqual(lab.summary(rows)['fallbacks'], len(rows))
+
     def test_missing_ewma_uses_only_paired_rows_and_bad_prediction_is_not_a_pass(self):
         p = lab.synthetic_payload(1)
         p['rows'][-1][6:8] = [None, None]
