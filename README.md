@@ -81,6 +81,24 @@ The folder is mounted at `/workspace`, so `lab_runs/` and `forward_ledger/` (you
 gitignored) are written here. The container runs as user 1000; set `LAB_UID` and `LAB_GID` in `.env` if
 your user id differs.
 
+**Requirements and troubleshooting:**
+
+- **Compose 2.24 or newer.** `docker-compose.yml` uses `env_file: {path: .env, required: false}`, which
+  Compose 1.x refuses to parse (`Additional property required is not allowed`). Check with
+  `docker compose version`. On a host pinned to 1.x — Synology Container Manager, older Docker Engine
+  installs — build and run the image directly instead of going through compose.
+- **`docker build <git-url>` needs `git` on the *daemon's* PATH, not yours.** Hosts with a minimal
+  daemon `PATH` (Synology's sees only `/usr/bin:/bin:/usr/sbin:/sbin`) fail with
+  `unable to prepare context: unable to find 'git'.` Clone first and build from the directory:
+  `git clone https://github.com/quant-exchange/PriceRangerMCP.git && cd PriceRangerMCP && docker build -t priceranger-lab .`
+- **NAS boxes:** the first DSM user is usually uid `1026`, gid `100`, not 1000. Put `LAB_UID=1026` and
+  `LAB_GID=100` in `.env` before `docker compose up`, or `lab_runs/` and `forward_ledger/` end up owned
+  by a uid that does not exist on the host.
+- **Serving the dashboard to another machine:** `serve` accepts `--allow-hosts nas.local,192.168.1.230`
+  to widen the `Host` check that otherwise refuses everything but loopback. The check is never
+  disabled and the private per-launch URL is still the only credential, so only name hosts on a
+  network you control.
+
 **Straight from GitHub, no clone** (your work stays in a Docker volume):
 
 ```bash
@@ -250,6 +268,14 @@ Look at [`lab_volatility.py`](lab_volatility.py) (18 lines) and [`lab_quantile.p
 (47 lines) for complete, working examples, and [`lab_trend_trade.py`](lab_trend_trade.py) for a model
 that also returns a trade (Step 4). `receipts_payload['ohlcv']` holds each earlier hourly bar's
 open, high, low, close and volume (`ohlcv_columns`); `bars` keeps the closes only.
+
+Because the payload stops **before** the anchor bar, the anchor's own receipt is not in it: take the
+band from `live_band_lo`/`live_band_hi` rather than looking it up in `rows`. The newest published
+receipt is often an hour or two behind the newest bar, and reaching for it is the usual reason a first
+model quietly falls back to the published band. If your model does return the band unchanged, say so in
+`backend` (for example `"fallback_short_history"`): the grader counts a call as a fallback when
+`backend` starts with `fallback`, when the model sets `fallback: true`, or when it hands back the
+published band untouched.
 
 Every model also ships a notes file beside it, `my_first_model.md`, with two sections:
 **`## Plain English`** (what it does, why it might work, where it should fail, no formulas) and

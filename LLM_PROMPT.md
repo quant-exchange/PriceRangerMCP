@@ -21,6 +21,15 @@ bundled website wordmark without contacting an image or font service.
 > (`python priceranger_lab.py proof`). If I approve the model, issue one new forward forecast. Don't
 > start a watcher or change the experiment after seeing its forward results without asking me.
 
+Two contract details catch most first models:
+
+- The payload ends **before** the anchor bar, so the anchor's own receipt is absent. Take the band from
+  the `live_band_lo`/`live_band_hi` arguments; looking for it in `rows` is the usual reason a model
+  quietly returns the published band.
+- If the model does return the published band unchanged, label it — `"backend": "fallback_short_history"`
+  or `"fallback": true`. The grader counts those as fallbacks; without the label a model that never ran
+  reports `vs_band_pct: 0.0` with `fallbacks: 0`, which reads exactly like a perfect tie.
+
 ## Member workflow
 
 0. **Prefer Docker?** Every command below also runs as `docker compose run --rm lab <command>` (and the
