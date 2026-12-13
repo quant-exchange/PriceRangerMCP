@@ -44,6 +44,9 @@ PriceRanger Model Lab: commands
   timer ...             starter_forward_timer.py (standalone sealed forward clock)
   tree ... | neural ... starter_tree_model.py / starter_neural_model.py
   band-check ...        priceranger_band_check.py (grade the published band yourself)
+  exec ingest|report|verify
+                        Paper and live bot reports (priceranger.execution.v1) against the sealed clock
+  alpaca --bot NAME     Read an Alpaca account's finished orders (GET only; keys from the environment)
   quickstart ...        priceranger_mcp_quickstart.py (one-call MCP brief)
   notebook              JupyterLab on port 8888, with the research stack
   test                  Run the offline test suites
@@ -65,7 +68,7 @@ case "$command" in
         exec python priceranger_lab.py serve --demo --bind 0.0.0.0 --port 8765 "$@" ;;
     serve)
         exec python priceranger_lab.py serve --bind 0.0.0.0 --port 8765 "$@" ;;
-    connect|eval|forward|settle|proof|notes|note)
+    connect|eval|forward|settle|proof|notes|note|exec|alpaca)
         exec python priceranger_lab.py "$command" "$@" ;;
     timer)
         exec python starter_forward_timer.py "$@" ;;

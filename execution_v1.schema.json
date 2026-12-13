@@ -1,0 +1,414 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/quant-exchange/PriceRangerMCP/blob/main/execution_v1.schema.json",
+  "title": "PriceRanger execution event, v1",
+  "description": "One line of executions/<bot>/inbox.jsonl: an order, fill, cancel or reject reported by a paper or live bot. Report an order before its fills, cancels and rejects. Never include credentials.",
+  "oneOf": [
+    {
+      "title": "order event",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "bot",
+        "event_id",
+        "type",
+        "account",
+        "venue",
+        "asset",
+        "at_utc",
+        "order_id",
+        "trade_id",
+        "side",
+        "role",
+        "kind",
+        "qty"
+      ],
+      "properties": {
+        "schema": {
+          "const": "priceranger.execution.v1"
+        },
+        "bot": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+          "description": "Your name for this bot and account; one folder under executions/"
+        },
+        "event_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:/#@+=-]{1,128}$",
+          "description": "Unique per bot. Re-sending the same event is skipped; reusing the id for different content is refused."
+        },
+        "type": {
+          "const": "order"
+        },
+        "account": {
+          "enum": [
+            "paper",
+            "live"
+          ],
+          "description": "paper or live: reported and judged separately"
+        },
+        "venue": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$",
+          "description": "Lower-cased on ingest, e.g. alpaca"
+        },
+        "asset": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9.-]{0,14}$",
+          "description": "PriceRanger symbol (BTC, NVDA), upper-cased on ingest"
+        },
+        "at_utc": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "(Z|\\+00:00)$",
+          "description": "ISO 8601 UTC, e.g. 2026-12-13T15:04:05Z"
+        },
+        "order_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:/#@+=-]{1,128}$",
+          "description": "The venue order id; fills, cancels and rejects name it"
+        },
+        "trade_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:/#@+=-]{1,128}$",
+          "description": "Groups the entry and exit orders of one round trip"
+        },
+        "side": {
+          "enum": [
+            "buy",
+            "sell"
+          ]
+        },
+        "role": {
+          "enum": [
+            "entry",
+            "exit"
+          ]
+        },
+        "kind": {
+          "enum": [
+            "market",
+            "limit",
+            "stop",
+            "stop_limit"
+          ]
+        },
+        "qty": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "limit_price": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "stop_price": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "seal": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "sha256 of the sealed forward record this order acts on"
+        },
+        "reason": {
+          "enum": [
+            "take_profit",
+            "stop",
+            "time",
+            "signal",
+            "manual"
+          ],
+          "description": "Exit orders only"
+        },
+        "venue_ref": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:/#@+=-]{1,128}$",
+          "description": "Optional venue reference, e.g. a client_order_id"
+        },
+        "meta": {
+          "type": "object",
+          "description": "Optional, at most 2048 bytes. Keys that look like credentials are refused."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "limit",
+                  "stop_limit"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "limit_price"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "stop",
+                  "stop_limit"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "stop_price"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "title": "fill event",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "bot",
+        "event_id",
+        "type",
+        "account",
+        "venue",
+        "asset",
+        "at_utc",
+        "order_id",
+        "qty",
+        "price"
+      ],
+      "properties": {
+        "schema": {
+          "const": "priceranger.execution.v1"
+        },
+        "bot": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+          "description": "Your name for this bot and account; one folder under executions/"
+        },
+        "event_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:/#@+=-]{1,128}$",
+          "description": "Unique per bot. Re-sending the same event is skipped; reusing the id for different content is refused."
+        },
+        "type": {
+          "const": "fill"
+        },
+        "account": {
+          "enum": [
+            "paper",
+            "live"
+          ],
+          "description": "paper or live: reported and judged separately"
+        },
+        "venue": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$",
+          "description": "Lower-cased on ingest, e.g. alpaca"
+        },
+        "asset": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9.-]{0,14}$",
+          "description": "PriceRanger symbol (BTC, NVDA), upper-cased on ingest"
+        },
+        "at_utc": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "(Z|\\+00:00)$",
+          "description": "ISO 8601 UTC, e.g. 2026-12-13T15:04:05Z"
+        },
+        "order_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:/#@+=-]{1,128}$",
+          "description": "The venue order id; fills, cancels and rejects name it"
+        },
+        "qty": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "price": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "fee": {
+          "type": "number",
+          "minimum": 0,
+          "description": "In the quote currency; omit when the venue does not report it"
+        },
+        "liquidity": {
+          "enum": [
+            "maker",
+            "taker"
+          ]
+        },
+        "venue_ref": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:/#@+=-]{1,128}$",
+          "description": "Optional venue reference, e.g. a client_order_id"
+        },
+        "meta": {
+          "type": "object",
+          "description": "Optional, at most 2048 bytes. Keys that look like credentials are refused."
+        }
+      }
+    },
+    {
+      "title": "cancel event",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "bot",
+        "event_id",
+        "type",
+        "account",
+        "venue",
+        "asset",
+        "at_utc",
+        "order_id"
+      ],
+      "properties": {
+        "schema": {
+          "const": "priceranger.execution.v1"
+        },
+        "bot": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+          "description": "Your name for this bot and account; one folder under executions/"
+        },
+        "event_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:/#@+=-]{1,128}$",
+          "description": "Unique per bot. Re-sending the same event is skipped; reusing the id for different content is refused."
+        },
+        "type": {
+          "const": "cancel"
+        },
+        "account": {
+          "enum": [
+            "paper",
+            "live"
+          ],
+          "description": "paper or live: reported and judged separately"
+        },
+        "venue": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$",
+          "description": "Lower-cased on ingest, e.g. alpaca"
+        },
+        "asset": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9.-]{0,14}$",
+          "description": "PriceRanger symbol (BTC, NVDA), upper-cased on ingest"
+        },
+        "at_utc": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "(Z|\\+00:00)$",
+          "description": "ISO 8601 UTC, e.g. 2026-12-13T15:04:05Z"
+        },
+        "order_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:/#@+=-]{1,128}$",
+          "description": "The venue order id; fills, cancels and rejects name it"
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "venue_ref": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:/#@+=-]{1,128}$",
+          "description": "Optional venue reference, e.g. a client_order_id"
+        },
+        "meta": {
+          "type": "object",
+          "description": "Optional, at most 2048 bytes. Keys that look like credentials are refused."
+        }
+      }
+    },
+    {
+      "title": "reject event",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "bot",
+        "event_id",
+        "type",
+        "account",
+        "venue",
+        "asset",
+        "at_utc",
+        "order_id"
+      ],
+      "properties": {
+        "schema": {
+          "const": "priceranger.execution.v1"
+        },
+        "bot": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+          "description": "Your name for this bot and account; one folder under executions/"
+        },
+        "event_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:/#@+=-]{1,128}$",
+          "description": "Unique per bot. Re-sending the same event is skipped; reusing the id for different content is refused."
+        },
+        "type": {
+          "const": "reject"
+        },
+        "account": {
+          "enum": [
+            "paper",
+            "live"
+          ],
+          "description": "paper or live: reported and judged separately"
+        },
+        "venue": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$",
+          "description": "Lower-cased on ingest, e.g. alpaca"
+        },
+        "asset": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9.-]{0,14}$",
+          "description": "PriceRanger symbol (BTC, NVDA), upper-cased on ingest"
+        },
+        "at_utc": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "(Z|\\+00:00)$",
+          "description": "ISO 8601 UTC, e.g. 2026-12-13T15:04:05Z"
+        },
+        "order_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:/#@+=-]{1,128}$",
+          "description": "The venue order id; fills, cancels and rejects name it"
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "venue_ref": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:/#@+=-]{1,128}$",
+          "description": "Optional venue reference, e.g. a client_order_id"
+        },
+        "meta": {
+          "type": "object",
+          "description": "Optional, at most 2048 bytes. Keys that look like credentials are refused."
+        }
+      }
+    }
+  ]
+}

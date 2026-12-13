@@ -61,7 +61,10 @@ details{margin-top:12px}summary{cursor:pointer;color:var(--cyan)}.clock-grid,.pl
 <section><div class="kicker">04 / LOCAL SHA-256 FORWARD CLOCK</div><h2>Sealed before settlement</h2>
 <div class="controls"><label>Model track <select id="tracks"></select></label><label>Latest issues (end UTC) <select id="issues"></select></label></div>
 <div id="forward"></div></section>
-<section id="planner-section"><div class="kicker">05 / STRATEGY, STOP-OUT &amp; LIMIT-ORDER PLANNER</div><h2>ROI goal, survival math &amp; when to cancel exchange limit orders</h2>
+<section id="accounts-section"><div class="kicker">05 / PAPER &amp; LIVE ACCOUNTS</div><h2>What the market did with the sealed orders</h2>
+<p class="muted">Each bot&apos;s own reports (self-reported, hash-chained), joined to the sealed forward record its orders name: fills, entry slippage, fees and shortfall against the clock. Unsealed trades are counted apart and are never model evidence.</p>
+<div id="accounts"></div></section>
+<section id="planner-section"><div class="kicker">06 / STRATEGY, STOP-OUT &amp; LIMIT-ORDER PLANNER</div><h2>ROI goal, survival math &amp; when to cancel exchange limit orders</h2>
 <p class="muted">Juxtaposed directly against your selected model&apos;s 90% range and replay receipts. Adjust your buy/sell ROI target, limit entry, stop-out rule, fees, and drawdown budget.</p>
 <div class="controls">
 <label>Side <select id="plan-side"><option value="long" selected>Buy → Sell (Long)</option><option value="short">Sell → Buy (Short)</option></select></label>
@@ -277,6 +280,24 @@ function renderClock(asset,h){
  grid.append(left,plot);box.append(grid);chart(plot,[{published:[issue.anchor,issue.anchor],candidate:[issue.anchor,issue.anchor],close:issue.anchor},issue],true);tick();
  box.append(make('small','Local checksum and settlement link verified. The shaded cone illustrates the sealed bounds, not a predicted price path.'));
 }
+const AGREE={both:'both filled',clock_only:'clock filled, venue missed',venue_only:'venue filled, clock did not',neither:'neither filled',clock_pending:'clock pending'};
+function renderExecutions(){
+ const box=$('accounts');empty(box);const bots=Object.entries((state.executions||{}).bots||{});
+ if(!bots.length){box.append(make('p','No bot reports yet. Sync an Alpaca account with “alpaca --bot NAME”, or have any bot append priceranger.execution.v1 lines to executions/<bot>/inbox.jsonl. An order that names the sealed record it acted on (on Alpaca: client_order_id pr-<seal>-entry) is reconciled against the clock.','muted'));return}
+ for(const [name,b] of bots){const card=make('div',null,'proof');
+  card.append(make('strong',`${name} · ${b.events} event${b.events===1?'':'s'} · ${b.intact?'chain intact':'chain broken'}${b.rejected?` · ${b.rejected} line${b.rejected===1?'':'s'} refused`:''}${b.inbox_pending_bytes?' · new lines waiting for ingest':''}`,b.intact?null:'red'));
+  for(const [account,a] of Object.entries(b.accounts||{})){const s=a.sealed,u=a.unsealed;
+   card.append(make('p',`${account.toUpperCase()} · ${a.venues.join(', ')} · ${s.trades} sealed trade${s.trades===1?'':'s'} · ${u.trades} unsealed${a.side_mismatches?` · ${a.side_mismatches} against the sealed side`:''}${a.unknown_seals?` · ${a.unknown_seals} naming a seal this workspace does not hold`:''}`,'muted'));
+   if(s.trades){const agree=Object.entries(s.fill_agreement).map(([k,v])=>`${v} ${AGREE[k]||k}`).join(' · ')||'none settled';
+    table(card,['Closed','Fill agreement','Entry slippage','Fees a side: actual / sealed','Shortfall vs clock','Net a trade','Day-level'],
+     [[`${s.closed} of ${s.trades}`,agree,bps(s.entry_slippage_bps),`${bps(s.fee_actual_bps)} / ${bps(s.fee_assumed_bps)}`,bps(s.shortfall_bps),bps(s.mean_net_bps),
+       s.t==null?`${s.days} day${s.days===1?'':'s'}`:`t = ${s.t.toFixed(2)} · ${TRADE_VERDICT[s.verdict]||''}`]]);
+    if(s.fees_unreported)card.append(make('small',`${s.fees_unreported} closed trade${s.fees_unreported===1?'':'s'} without venue fees: net is before those fees.`))}
+   if(u.closed)card.append(make('p',`Unsealed: ${u.closed} closed · mean ${bps(u.mean_net_bps)} a trade · ${pct(u.win_pct)} winners. Account results, not model evidence.`,'muted'))}
+  if(b.recent.length)table(card,['Trade','Asset','Side','Status','Link','Entry → exit','Net','Slippage','Shortfall'],b.recent.map(t=>[t.trade_id,t.asset,t.side||'',t.status,t.link==='sealed'?`sealed · ${t.track}`:t.link,
+   t.entry_price==null?'':`${price(t.entry_price)} → ${price(t.exit_price)}`,bps(t.net_bps),bps(t.entry_slippage_bps),bps(t.shortfall_bps)]));
+  box.append(card)}
+}
 function plannerConfig(){
  return {
    side: $('plan-side').value==='short'?'short':'long',
@@ -471,7 +492,7 @@ function render(){
  if(!initialized&&latest){$('horizon').value=String(latest.horizon);initialized=true}
  const names=[...new Set([...known,...(state.connection.assets||[])])],el=$('asset');pick(el,names.map(s=>[s,s]),el.value||first);
  $('scope').textContent=`${state.runs.length} saved attempts · ${known.length} assets with local evidence`;
- const h=Number($('horizon').value);renderEval(el.value,h);renderClock(el.value,h);renderNotes(el.value,h);renderPlanner(el.value,h);
+ const h=Number($('horizon').value);renderEval(el.value,h);renderClock(el.value,h);renderNotes(el.value,h);renderPlanner(el.value,h);renderExecutions();
 }
 for(const id of ['asset','horizon'])$(id).onchange=()=>{follow=true;render()};
 for(const id of ['tracks','issues'])$(id).onchange=()=>{const a=$('asset').value,h=Number($('horizon').value);renderClock(a,h);renderNotes(a,h);renderPlanner(a,h)};

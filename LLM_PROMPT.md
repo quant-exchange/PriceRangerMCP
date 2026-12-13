@@ -68,6 +68,24 @@ Two contract details catch most first models:
    ID printed by `forward`, without the `_h4` directory suffix. `python priceranger_lab.py proof`
    prints every track's forward proof, its trades and the attempt count as one line of JSON.
 
+## Paper and live accounts: building a bot and reporting what it did
+
+When the member asks for a bot (Alpaca by default, or any venue they name):
+
+- Trade only sealed orders. Read the newest issue in `forward_ledger/<track>/issues/<ASSET>/`, act on its `trade`
+  (`side`, `entry` limit or market, `take_profit`, `stop`) and keep that file's `sha256` as the order's seal.
+- On Alpaca, set `client_order_id` to `pr-<seal>-entry` (closing orders `pr-<seal>-exit-<tag>`), prefer a bracket
+  order for the take-profit and stop, and let `python priceranger_lab.py alpaca --bot NAME` read the results.
+  Default to the paper account. Live trading needs the member's explicit, per-run choice.
+- On any other venue, append `priceranger.execution.v1` events to `executions/<bot>/inbox.jsonl`
+  (`execution_v1.schema.json`): the `order` first (with its `seal`), then each `fill` (`qty`, `price`, and `fee`
+  in the quote currency), `cancel` or `reject`. Use the venue's ids for `order_id`, a unique `event_id` per event
+  and UTC timestamps. `exec ingest` (or a running `forward --watch`) folds them into the hash-chained ledger.
+- Read keys from the environment only. Never put a key, secret or token in a report, a model file, a prompt or a
+  commit; the Lab refuses report fields that look like credentials.
+- Judge the bot with `exec report` or the dashboard: fill agreement and shortfall against the clock, entry
+  slippage and fees. An account's profit alone does not prove a model, and unsealed trades are not model evidence.
+
 ## Model notes: plain English and the math
 
 Every model `name.py` ships a `name.md` beside it with two sections, in this order:

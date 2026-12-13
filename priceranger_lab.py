@@ -27,6 +27,8 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import lab_alpaca
+import lab_execution
 import starter_forward_timer as timer
 
 HERE = Path(__file__).resolve().parent
@@ -453,9 +455,61 @@ def forward(args):
     private_dir(args.ledger_dir)
     while True:
         forward_tick(args, model, key, digest, token)
+        ingest_reports(args)
         if not args.watch:
             break
         time.sleep(60 * args.interval_minutes)
+
+
+def ingest_reports(args):
+    """Fold every bot's new inbox lines into its chained ledger (see lab_execution)."""
+    root = getattr(args, 'exec_dir', None)
+    if not root or not Path(root).is_dir():
+        return
+    try:
+        report = lab_execution.ingest(root)
+    except Exception as err:  # noqa: BLE001 -- bot reports must never stop the forward clock
+        event(args, 'exec.ingest_failed', f'Bot reports were not ingested: {type(err).__name__}: {err}')
+        return
+    for bot, counts in report.items():
+        if counts['accepted'] or counts['rejected'] or counts.get('error'):
+            print(json.dumps({'bot': bot, **counts}), flush=True)
+            event(args, 'exec.ingested', f'{bot}: ' + (counts['error'] if counts.get('error') else
+                  f'{counts["accepted"]} execution event(s) accepted, {counts["rejected"]} refused.'), bot=bot)
+
+
+def execution(args):
+    """exec ingest | report | verify: bot reports in, three-way reconciliation out."""
+    if args.action == 'ingest':
+        lines = None
+        if args.file:
+            source = sys.stdin if args.file == '-' else open(args.file, encoding='utf-8')
+            with source:
+                lines = source.read().splitlines()
+        result = lab_execution.ingest(args.exec_dir, args.bot, lines)
+        for bot, counts in result.items():
+            event(args, 'exec.ingested', f'{bot}: ' + (counts['error'] if counts.get('error') else
+                  f'{counts["accepted"]} execution event(s) accepted, {counts["rejected"]} refused.'), bot=bot)
+        print(json.dumps(result))
+        return 1 if any(c['rejected'] or c.get('error') for c in result.values()) else 0
+    if args.action == 'verify':
+        problems = [problem for bot in lab_execution.bots(args.exec_dir)
+                    if (problem := lab_execution.read_ledger(Path(args.exec_dir) / bot / 'ledger.jsonl')[1])]
+        print(json.dumps({'bots': lab_execution.bots(args.exec_dir), 'errors': problems}))
+        return 1 if problems else 0
+    state = snapshot(args.runs_dir, args.ledger_dir, inventory(args.runs_dir, args.ledger_dir, args.exec_dir),
+                     executions=args.exec_dir)
+    print(json.dumps({'executions': state['executions'], 'errors': state['errors']}, allow_nan=False))
+    return 1 if state['errors'] else 0
+
+
+def alpaca(args):
+    """Read an Alpaca account's finished orders (GET only) and reconcile them like any other bot's reports."""
+    result = lab_alpaca.sync(args.exec_dir, args.bot, args.account, args.days, args.crypto_fee_bps)
+    event(args, 'exec.alpaca', f'{args.bot} ({result["account"]}): {result["orders"]} finished order(s), '
+          f'{result["accepted"]} new event(s), {result["rejected"]} refused.', bot=args.bot)
+    print(json.dumps(result))
+    return 1 if result['rejected'] or result.get('error') else 0
 
 
 def settle(args):
@@ -485,11 +539,14 @@ def verified(path, stamp, size):
     return obj
 
 
-def inventory(runs, ledger):
+def inventory(runs, ledger, executions=None):
     paths = [runs / 'history.jsonl', runs / 'connection.json', runs / 'events.jsonl']
     paths.extend(sorted((runs / 'notes').glob('*.md')))
     for kind in ('issues', 'settlements', 'trades'):
         paths.extend(sorted(ledger.glob(f'*/{kind}/*/*.json')))
+    if executions:
+        for name in ('ledger.jsonl', 'inbox.jsonl', 'rejected.jsonl', '.inbox.offset'):
+            paths.extend(sorted(Path(executions).glob(f'*/{name}')))
     return tuple((p, st.st_mtime_ns, st.st_size) for p in paths if p.is_file() for st in (p.stat(),))
 
 
@@ -508,9 +565,9 @@ def day_proof(days):
     return out
 
 
-def snapshot(runs, ledger, files, demo=False):
+def snapshot(runs, ledger, files, demo=False, executions=None):
     state = {'demo': demo, 'runs': [], 'connection': {}, 'events': [], 'clocks': [], 'tracks': {}, 'notes': {},
-             'errors': []}
+             'errors': [], 'executions': {'bots': {}, 'errors': []}}
     issues, settled, traded = {}, {}, {}
     for path, stamp, size in files:
         try:
@@ -529,6 +586,8 @@ def snapshot(runs, ledger, files, demo=False):
                             state['errors'].append(f'{path.name} line {number}: {err}')
             elif path == runs / 'connection.json':
                 state['connection'] = json.loads(path.read_text(encoding='utf-8'))
+            elif executions and Path(executions) in path.parents:
+                continue  # listed for change detection; lab_execution.reconcile reads and verifies these
             elif path.parent == runs / 'notes':
                 if size > NOTE_LIMIT:
                     raise ValueError(f'longer than {NOTE_LIMIT // 1024} KB')
@@ -552,7 +611,7 @@ def snapshot(runs, ledger, files, demo=False):
         state['errors'].append(f'{"/".join(key)}: settlement without a verified issue')
     for key in traded.keys() - issues.keys():
         state['errors'].append(f'{"/".join(key)}: trade settlement without a verified issue')
-    grouped = defaultdict(list)
+    grouped, seals = defaultdict(list), {}
     for key, issue in issues.items():
         s, t = settled.get(key), traded.get(key)
         if s and (s.get('issue_sha256') != issue['sha256'] or s.get('model') != issue['model']):
@@ -562,6 +621,7 @@ def snapshot(runs, ledger, files, demo=False):
             state['errors'].append(f'{"/".join(key)}: trade settlement does not match issue')
             t = None
         grouped[key[:2]].append((issue, s, t))
+        seals[issue['sha256']] = {'track': key[0], 'issue': issue, 'clock': t}
     pooled = defaultdict(lambda: {'assets': 0, 'graded': [], 'days': defaultdict(lambda: [0.0, 0.0]), 'trades': [],
                                   'orders': 0, 'unsettled': 0})
     for (namespace, asset), pairs in sorted(grouped.items()):
@@ -613,10 +673,14 @@ def snapshot(runs, ledger, files, demo=False):
             strategy = trade_summary(track['trades'], pending=track['unsettled'])
             strategy['verdict'] = verdict(strategy['t'], strategy['days'], bar)
             state['tracks'][namespace]['strategy'] = strategy
+    if executions:
+        # What paper and live bots reported, joined to the seals above: replay -> sealed clock -> account.
+        state['executions'] = lab_execution.reconcile(executions, seals, pnl_proof, lambda t, days: verdict(t, days, bar))
+        state['errors'].extend(state['executions']['errors'])
     return state
 
 
-def fingerprint(runs, ledger):
+def fingerprint(runs, ledger, executions=None):
     """Cheap change signal: the run files plus every ledger directory. Lab writes are atomic renames, which update
     their directory, so a few hundred stats stand in for one per sealed file between full sweeps."""
     marks = []
@@ -630,7 +694,7 @@ def fingerprint(runs, ledger):
             marks.append((str(path), st.st_mtime_ns, st.st_size))
         except OSError:
             marks.append((str(path), None, None))
-    stack = [ledger]
+    stack = [ledger] + ([Path(executions)] if executions else [])
     while stack:
         directory = stack.pop()
         try:
@@ -647,19 +711,20 @@ class Feed:
     # untouched is still caught.
     FULL_SWEEP_SECONDS = 30
 
-    def __init__(self, runs, ledger, demo):
-        self.runs, self.ledger, self.demo = runs, ledger, demo
+    def __init__(self, runs, ledger, demo, executions=None):
+        self.runs, self.ledger, self.demo, self.executions = runs, ledger, demo, executions
         self.revision, self.files, self.body = 0, None, json.dumps({'loading': 'Verifying sealed files'}).encode()
         self.changed = threading.Condition()
         self.marks, self.swept = None, 0.0
 
     def refresh(self, full=True):
-        marks, started = fingerprint(self.runs, self.ledger), time.monotonic()
+        marks, started = fingerprint(self.runs, self.ledger, self.executions), time.monotonic()
         if not full and marks == self.marks and started - self.swept < self.FULL_SWEEP_SECONDS:
             return
-        files = inventory(self.runs, self.ledger)
+        files = inventory(self.runs, self.ledger, self.executions)
         if files != self.files:
-            body = json.dumps(snapshot(self.runs, self.ledger, files, self.demo), allow_nan=False).encode()
+            body = json.dumps(snapshot(self.runs, self.ledger, files, self.demo, self.executions),
+                              allow_nan=False).encode()
             with self.changed:
                 self.body, self.files = body, files
                 self.revision += 1
@@ -678,7 +743,7 @@ def request_host(value):
 
 
 def serve(args, demo=False):
-    feed = Feed(args.runs_dir, args.ledger_dir, demo)
+    feed = Feed(args.runs_dir, args.ledger_dir, demo, getattr(args, 'exec_dir', None))
     # Loopback only by default. The Host check exists to stop a rebinding attack from a web page
     # reaching this dashboard, so it is widened by naming hosts rather than switched off. Names are
     # compared lower-cased: browsers send the host as typed, so `--allow-hosts NAS.local` has to match
@@ -819,24 +884,85 @@ def seed_demo(args):
                                     {'target_utc': timer.parse_utc(t), 'anchor': price, 'band_lo': low, 'band_hi': high},
                                     now_utc=timer.parse_utc(a) + HOUR, horizon=h)
         timer.settle_ledger(args.ledger_dir, name, 'SIM', p, now_utc=end, horizon=h)
+        seed_demo_executions(args, name, h, end)
+
+
+def iso(bar):
+    return timer.parse_utc(bar).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def seed_demo_executions(args, track, h, now):
+    """A synthetic bot that acted on the demo's sealed order, so the offline demo shows the accounts panel.
+    Made up beside the synthetic clock (no venue, no order anywhere) and named so."""
+    if not getattr(args, 'exec_dir', None):
+        return
+    key, bot = timer.ledger_key(track, h), 'synthetic-demo-bot'
+    lines = []
+    for issue_path in sorted((args.ledger_dir / key / 'issues' / 'SIM').glob('*.json')):
+        issue = timer.verify_sealed(issue_path)
+        order, trade_path = issue.get('trade'), args.ledger_dir / key / 'trades' / 'SIM' / issue_path.name
+        if not order or order['side'] == 'flat' or not trade_path.exists():
+            continue
+        clock = json.loads(trade_path.read_text())
+        side, back = ('buy', 'sell') if order['side'] == 'long' else ('sell', 'buy')
+        sign, tid, at = (1 if side == 'buy' else -1), f'demo-{h}h-{issue_path.stem}', iso(issue['target_time_utc'])
+        base = {'schema': lab_execution.SCHEMA, 'bot': bot, 'account': 'paper', 'venue': 'synthetic', 'asset': 'SIM'}
+        entry = {**base, 'event_id': f'{tid}-o1', 'type': 'order', 'at_utc': at, 'order_id': f'{tid}-entry',
+                 'trade_id': tid, 'side': side, 'role': 'entry', 'seal': issue['sha256'], 'qty': 10.0,
+                 **({'kind': 'limit', 'limit_price': order['entry']} if order.get('entry') else {'kind': 'market'})}
+        lines.append(entry)
+        if not clock.get('filled'):
+            lines.append({**base, 'event_id': f'{tid}-c1', 'type': 'cancel', 'at_utc': iso(clock['entry_bar_utc']),
+                          'order_id': f'{tid}-entry', 'reason': 'not filled within the hold'})
+            continue
+        # A little worse than the clock on both legs, at a 25 bps fee: the gap the accounts panel exists to show.
+        filled_at = timer.parse_utc(clock['entry_bar_utc']) + timedelta(minutes=2)
+        exit_at = timer.parse_utc(clock['exit_bar_utc']) + timedelta(minutes=59)
+        price_in, price_out = clock['entry_price'] * (1 + sign * 4e-4), clock['exit_price'] * (1 - sign * 6e-4)
+        lines += [{**base, 'event_id': f'{tid}-f1', 'type': 'fill', 'at_utc': filled_at.strftime('%Y-%m-%dT%H:%M:%SZ'),
+                   'order_id': f'{tid}-entry', 'qty': 10.0, 'price': price_in, 'fee': 10 * price_in * 25e-4},
+                  {**base, 'event_id': f'{tid}-o2', 'type': 'order', 'at_utc': exit_at.strftime('%Y-%m-%dT%H:%M:%SZ'),
+                   'order_id': f'{tid}-exit', 'trade_id': tid, 'side': back, 'role': 'exit', 'kind': 'market',
+                   'qty': 10.0, 'seal': issue['sha256'], 'reason': clock['exit_reason'] if clock['exit_reason'] in
+                   lab_execution.EXIT_REASONS else 'time'},
+                  {**base, 'event_id': f'{tid}-f2', 'type': 'fill', 'at_utc': exit_at.strftime('%Y-%m-%dT%H:%M:%SZ'),
+                   'order_id': f'{tid}-exit', 'qty': 10.0, 'price': price_out, 'fee': 10 * price_out * 25e-4}]
+    if lines:
+        lab_execution.ingest(args.exec_dir, bot, [json.dumps(line) for line in lines], now=now + timedelta(days=30))
 
 
 def proof(args):
     """The forward evidence in a few lines: each track's day-level proof, its trades and the attempt count."""
-    state = snapshot(args.runs_dir, args.ledger_dir, inventory(args.runs_dir, args.ledger_dir))
-    print(json.dumps({'attempts': state['attempts'], 'tracks': state['tracks'], 'errors': state['errors']},
-                     allow_nan=False))
+    state = snapshot(args.runs_dir, args.ledger_dir, inventory(args.runs_dir, args.ledger_dir, args.exec_dir),
+                     executions=args.exec_dir)
+    print(json.dumps({'attempts': state['attempts'], 'tracks': state['tracks'], 'executions': state['executions'],
+                      'errors': state['errors']}, allow_nan=False))
     return 1 if state['errors'] else 0
 
 
 def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__)
     commands = cli.add_subparsers(dest='command', required=True)
-    for name in ('serve', 'connect', 'eval', 'forward', 'settle', 'note', 'notes', 'proof'):
+    for name in ('serve', 'connect', 'eval', 'forward', 'settle', 'note', 'notes', 'proof', 'exec', 'alpaca'):
         p = commands.add_parser(name)
         p.add_argument('--runs-dir', type=Path, default=Path('lab_runs'))
-        if name in ('serve', 'forward', 'settle', 'proof'):
+        if name in ('serve', 'forward', 'settle', 'proof', 'exec'):
             p.add_argument('--ledger-dir', type=Path, default=Path('forward_ledger'))
+        if name in ('serve', 'forward', 'proof', 'exec', 'alpaca'):
+            p.add_argument('--exec-dir', type=Path, default=Path('executions'),
+                           help='Paper and live bot reports, one folder per bot (see README, "Connect a bot")')
+        if name == 'exec':
+            p.add_argument('action', choices=('ingest', 'report', 'verify'),
+                           help='ingest bot reports, print the three-way reconciliation, or check every chain')
+            p.add_argument('--bot', help='Only this bot (required with --file)')
+            p.add_argument('--file', help='Ingest priceranger.execution.v1 lines from a file, or - for stdin')
+        if name == 'alpaca':
+            p.add_argument('--bot', required=True, help='Folder name under the executions directory for this account')
+            p.add_argument('--account', choices=('paper', 'live'),
+                           help='Default: paper, unless ALPACA_PAPER_TRADE=false')
+            p.add_argument('--days', type=int, default=7, help='Look back this many days for finished orders')
+            p.add_argument('--crypto-fee-bps', type=float,
+                           help='Alpaca does not attribute crypto fees per order: estimate them at this rate')
         if name == 'serve':
             p.add_argument('--port', type=int, default=8765)
             p.add_argument('--demo', action='store_true', help='Offline synthetic workspace (ignores both directory flags)')
@@ -891,6 +1017,17 @@ def main(argv=None):
         return notes(args)
     elif args.command == 'proof':
         return proof(args)
+    elif args.command in ('exec', 'alpaca'):
+        if args.command == 'exec' and args.file and not args.bot:
+            cli.error('--file needs --bot')
+        if args.command == 'alpaca' and args.days < 1:
+            cli.error('Use a positive --days')
+        try:
+            return execution(args) if args.command == 'exec' else alpaca(args)
+        except (ValueError, RuntimeError, OSError) as err:
+            # A refused report, a broken chain or a missing key is the member's to fix: say so in one line.
+            print(f'{args.command}: {err}', file=sys.stderr)
+            return 2
     elif args.command == 'forward':
         if args.interval_minutes < 1:
             cli.error('Use a positive --interval-minutes')
@@ -904,6 +1041,7 @@ def main(argv=None):
     elif args.demo:
         with tempfile.TemporaryDirectory(prefix='priceranger-demo-') as tmp:
             args.runs_dir, args.ledger_dir = Path(tmp) / 'lab_runs', Path(tmp) / 'forward_ledger'
+            args.exec_dir = Path(tmp) / 'executions'
             seed_demo(args)
             serve(args, demo=True)
     else:

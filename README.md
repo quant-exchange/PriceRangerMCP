@@ -27,8 +27,9 @@ code stays private on your machine.
 | **2. REST API** (`/api/band-receipts`) | 90 days of settled 1H & 4H band receipts (`anchor_close`, `band90_lo/hi`, `ewma90_lo/hi`, `realized_close`) plus every traded hourly bar's open, high, low, close and volume (`ohlcv`) for strict, leak-free walk-forward testing across 72 assets (US stocks, ETF, crypto, metals). | Member token (`PRICERANGER_TOKEN`) |
 | **3. MCP Server** (`https://priceranger.ai/mcp`) | 13 read-only Model Context Protocol tools streaming live `+1H..+4H` calibrated ranges, price ladders, touch/fill odds, and agent briefs directly into trading bots and AI agents. | Member token (`PRICERANGER_MCP_TOKEN`) |
 
-One personal token unlocks both the REST API and MCP. Nothing here places trades, asks for broker
-keys, or exposes our private trading desk.
+One personal token unlocks both the REST API and MCP. Nothing here places trades or exposes our private
+trading desk. The optional Alpaca sync reads your own account with your own keys (GET requests only) and never
+stores them.
 
 ---
 
@@ -117,7 +118,7 @@ docker run --rm -e PRICERANGER_TOKEN -v priceranger-lab:/workspace priceranger-l
 docker run --rm -it -e PRICERANGER_TOKEN -v priceranger-lab:/workspace -p 127.0.0.1:8765:8765 priceranger-lab serve
 ```
 
-**Commands:** `demo`, `serve`, `connect`, `eval`, `forward`, `settle`, `proof`, `notes`, `note`, `timer`,
+**Commands:** `demo`, `serve`, `connect`, `eval`, `forward`, `settle`, `proof`, `exec`, `alpaca`, `notes`, `note`, `timer`,
 `tree`, `neural`, `band-check`, `quickstart`, `notebook`, `test`, `versions` and `shell`. Run the image with
 no command to list them.
 
@@ -363,6 +364,49 @@ python priceranger_lab.py proof
 
 Full rules, leakage guardrails, and file schemas are documented in [`LLM_PROMPT.md`](LLM_PROMPT.md).
 
+### 5. Close the Loop: Paper and Live Accounts (Alpaca First, Any Venue)
+
+The forward clock proves what a model committed to. The account proves what the market gave it: fills,
+slippage and fees. Model Lab reconciles the two trade by trade, so the intelligence loop runs on live feedback:
+
+`eval` (replay) → `forward` (sealed order) → your bot on a paper or live account → `alpaca` or `exec ingest`
+(what actually happened) → back to `eval`.
+
+**Alpaca, the default venue.** Put your keys in `.env` (`APCA_API_KEY_ID`, `APCA_API_SECRET_KEY`; paper unless
+`ALPACA_PAPER_TRADE=false`), then sync:
+
+```bash
+python priceranger_lab.py alpaca --bot my-alpaca-paper                      # paper by default; --account live for live
+python priceranger_lab.py alpaca --bot my-alpaca-paper --crypto-fee-bps 25  # Alpaca does not attribute crypto fees per order
+python priceranger_lab.py exec report                                       # the reconciliation as JSON (also in the dashboard)
+```
+
+The Lab only reads from Alpaca: every request is a GET, it never places, changes or cancels an order, and it never
+stores your keys. Your bot places the orders. To link an order to the sealed forward record it acted on, name the
+seal in its `client_order_id`: `pr-<seal sha256>-entry` for the order that opens the trade and
+`pr-<seal sha256>-exit-<tag>` for one that closes it. Bracket legs inherit their parent's seal. The seal is the
+`sha256` in the issue file `forward` wrote: `forward_ledger/<track>/issues/<ASSET>/<YYYYMMDDTHH>.json`.
+
+**Any other venue or bot, in any language.** Append one JSON object per line to `executions/<bot>/inbox.jsonl`
+(open, append, close) in the schema `priceranger.execution.v1` ([`execution_v1.schema.json`](execution_v1.schema.json)):
+an `order` (with `trade_id`, `side`, `role`, `kind`, `qty` and the optional `seal`), then its `fill` events (`qty`,
+`price`, `fee`), or a `cancel` or `reject`. `forward --watch` ingests new lines every tick and `exec ingest` does it
+on demand. Ask your coding assistant to "write a bot for <venue> that trades the sealed orders in forward_ledger/
+and reports priceranger.execution.v1 events" (the contract is in [`LLM_PROMPT.md`](LLM_PROMPT.md)).
+
+```json
+{"schema": "priceranger.execution.v1", "bot": "my-bot", "event_id": "e1", "type": "order", "account": "paper", "venue": "kraken", "asset": "BTC", "at_utc": "2026-12-13T14:00:05Z", "order_id": "K-1", "trade_id": "T-1", "side": "buy", "role": "entry", "kind": "limit", "qty": 0.01, "limit_price": 47000, "seal": "<sha256 of the sealed issue>"}
+{"schema": "priceranger.execution.v1", "bot": "my-bot", "event_id": "e2", "type": "fill", "account": "paper", "venue": "kraken", "asset": "BTC", "at_utc": "2026-12-13T14:07:41Z", "order_id": "K-1", "qty": 0.01, "price": 47003.5, "fee": 1.17}
+```
+
+**What you get, per bot, with paper and live kept apart:** fills against the clock (both, clock only, venue
+only), entry slippage against the sealed limit, fees actual against the sealed assumption, implementation
+shortfall (the clock's net minus the account's net), latency from seal to fill, and the day-level test on what
+the account actually made, against the same attempt-adjusted bar. Unsealed trades count as account results, never
+as model evidence. Reports are self-reported and hash-chained (`exec verify`): a later edit or deletion shows, but
+the chain cannot prove the venue's numbers. Keep credentials out of reports; a `meta` key that looks like one is
+refused.
+
 ---
 
 # Part 2: Agentic Development Power for Trading Bots & More (MCP & Advanced Clients)
@@ -485,6 +529,8 @@ python priceranger_band_check.py --assets BTC,ETH,SOL,NVDA,SPY
 | `lab_volatility.md`, `lab_quantile.md` & `lab_trend_trade.md` | Their model notes: plain English and the math, shown in the Lab | None |
 | `starter_tree_model.py` & `starter_neural_model.py` | Standalone walk-forward baselines: a boosted quantile tree (XGBoost or scikit-learn) and a pure-NumPy neural net, 1H or 4H | Token |
 | `priceranger_band_check.py` | Grades PriceRanger's published 90% band against EWMA, GARCH(1,1) and a time-of-day EWMA: the same script our server runs for the public scorecard | Token |
+| `lab_execution.py` & `execution_v1.schema.json` | Execution feedback: the `priceranger.execution.v1` schema any paper or live bot reports in, the hash-chained ledger, and the three-way reconciliation (replay, sealed clock, account) | None |
+| `lab_alpaca.py` | Read-only Alpaca sync (GET requests only): finished paper or live orders reported in that schema, linked to seals by `client_order_id` | Your Alpaca keys, never stored |
 | `starter_forward_timer.py` | SHA-256 write-once forward clock (bands and trades) used by Model Lab and standalone runs | Token for live seals |
 | `Dockerfile`, `docker-compose.yml` & `docker-entrypoint.sh` | One image with the Lab, the starter models and the research stack (see "Run the Lab in Docker") | Token at run time for live data |
 | `requirements-lab.txt` | The research stack the image ships (NumPy, pandas, SciPy, scikit-learn, XGBoost, LightGBM, statsmodels, arch, JupyterLab) | None |
@@ -493,7 +539,7 @@ python priceranger_band_check.py --assets BTC,ETH,SOL,NVDA,SPY
 | `priceranger_mcp_quickstart.py` | One-call MCP research brief for bots & scripts | Token · No LLM |
 | `priceranger_mcp_tool_eval.py` | Deterministic 13-tool MCP contract sweep | Token · No LLM |
 | `priceranger_mcp_eval.py` | Autonomous LangGraph LLM grader over MCP | Token · OpenAI/Anthropic key |
-| `test_lab.py`, `test_examples.py`, `test_starter_kit.py` & `test_band_check.py` | Offline synthetic regression test suites | None |
+| `test_lab.py`, `test_execution.py`, `test_examples.py`, `test_starter_kit.py` & `test_band_check.py` | Offline synthetic regression test suites | None |
 | `.github/workflows/` | CI: tests with coverage, CodeQL, `pip-audit` and the OpenSSF Scorecard (see "Security and Supply Chain") | None |
 | `SECURITY.md` | How to report a vulnerability privately, and what is checked on every commit | None |
 
