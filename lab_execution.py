@@ -245,7 +245,7 @@ class Lock:
         try:
             self.path.unlink()
         except FileNotFoundError:
-            pass
+            pass  # already cleared as stale by another ingest; nothing left to release
 
 
 def append_line(path, obj):
