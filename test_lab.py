@@ -81,6 +81,44 @@ class ModelLabTests(unittest.TestCase):
             finally:
                 server.terminate()
 
+    def test_request_host_normalises_names_ports_and_literals(self):
+        self.assertEqual(lab.request_host('NAS.local:8765'), 'nas.local')
+        self.assertEqual(lab.request_host('nas.local'), 'nas.local')
+        self.assertEqual(lab.request_host('[fe80::1]:8765'), '[fe80::1]')
+        self.assertEqual(lab.request_host('[fe80::1]'), '[fe80::1]')
+        self.assertEqual(lab.request_host(None), '')
+
+    def test_allowed_hosts_are_matched_case_insensitively(self):
+        # Browsers send the host as typed, so a name given in one case must match the other.
+        with tempfile.TemporaryDirectory() as tmp, subprocess.Popen(
+            [sys.executable, str(lab.HERE / 'priceranger_lab.py'), 'serve', '--demo',
+             '--allow-hosts', 'NAS.local', '--port', '0'],
+            cwd=tmp, stdout=subprocess.PIPE, text=True,
+        ) as server:
+            try:
+                url = server.stdout.readline().strip().split()[-1]
+                for sent in ('nas.local', 'NAS.LOCAL', 'Nas.Local:8765'):
+                    with urlopen(Request(url, headers={'Host': sent}), timeout=5) as page:
+                        self.assertEqual(page.status, 200)
+            finally:
+                server.terminate()
+
+    def test_an_ipv6_host_literal_can_be_allowed(self):
+        with tempfile.TemporaryDirectory() as tmp, subprocess.Popen(
+            [sys.executable, str(lab.HERE / 'priceranger_lab.py'), 'serve', '--demo',
+             '--allow-hosts', '[fe80::1]', '--port', '0'],
+            cwd=tmp, stdout=subprocess.PIPE, text=True,
+        ) as server:
+            try:
+                url = server.stdout.readline().strip().split()[-1]
+                with urlopen(Request(url, headers={'Host': '[fe80::1]:8765'}), timeout=5) as page:
+                    self.assertEqual(page.status, 200)
+                with self.assertRaises(HTTPError) as refused:
+                    urlopen(Request(url, headers={'Host': '[fe80::2]:8765'}), timeout=5)
+                self.assertEqual(refused.exception.code, 403)
+            finally:
+                server.terminate()
+
     def test_a_container_can_listen_on_all_interfaces_and_still_print_the_loopback_url(self):
         # Inside Docker the published port arrives on the container's own interface, not its loopback.
         with tempfile.TemporaryDirectory() as tmp, subprocess.Popen(
