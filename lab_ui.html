@@ -147,7 +147,7 @@ function renderEval(asset,h){
  metric($('metrics'),'VS PUBLISHED BAND',skill(s.vs_band_pct),s.vs_band_pct>0?'mint':'red');
  metric($('metrics'),'COVERAGE / 90%',pct(s.coverage_pct),s.coverage_gate?'mint':'red');
  metric($('metrics'),'VS EWMA',skill(s.vs_ewma_pct));metric($('metrics'),'GRADED / FALLBACK',`${s.n} / ${s.fallbacks}`);
- if(s.unchanged!==undefined&&s.unchanged>0)metric($('metrics'),'SAME AS BAND',`${s.unchanged} / ${s.n}`,s.unchanged===s.n?'red':'');
+ if(s.unchanged!==undefined&&s.unchanged>0)metric($('metrics'),'SAME AS BAND',`${s.unchanged} / ${s.n}`,s.unchanged===s.n&&!s.strategy?'red':'');
  chart($('plot'),series);
  const older=choices.slice(choices.indexOf(r)+1).find(p=>{const prev=p.assets[asset].series;return prev.length===series.length&&p.source===r.source&&prev.every((x,i)=>x.target===series[i].target&&x.close===series[i].close&&x.published[0]===series[i].published[0]&&x.published[1]===series[i].published[1]&&x.anchor===series[i].anchor)});
  $('comparison').textContent=(s.note?`${s.note} `:'')+(older?`On identical receipts vs "${older.note||older.model}": ${(s.vs_band_pct-older.assets[asset].summary.vs_band_pct).toFixed(2)} percentage points of skill. `:'')+`Interval score: ${s.model_is.toFixed(3)} model / ${s.band_is.toFixed(3)} band. ${s.ewma_n}/${s.n} paired EWMA rows.`;
