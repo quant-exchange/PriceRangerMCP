@@ -658,6 +658,10 @@ class Feed:
 
 def serve(args, demo=False):
     feed = Feed(args.runs_dir, args.ledger_dir, demo)
+    # Loopback only by default. The Host check exists to stop a rebinding attack from a web page
+    # reaching this dashboard, so it is widened by naming hosts rather than switched off.
+    allowed_hosts = {'127.0.0.1', 'localhost'} | {
+        h.strip() for h in str(getattr(args, 'allow_hosts', '') or '').split(',') if h.strip()}
     key = secrets.token_urlsafe(24)
     base = f'/{key}/'
     wordmark = 'pricerangerai-wordmark.png'
@@ -685,7 +689,7 @@ def serve(args, demo=False):
             self.end_headers()
 
         def do_GET(self):
-            if self.headers.get('Host', '').split(':')[0] not in ('127.0.0.1', 'localhost'):
+            if self.headers.get('Host', '').split(':')[0] not in allowed_hosts:
                 self.send_error(403)
                 return
             if self.path not in assets and self.path not in (base + 'state', base + 'events'):
@@ -817,6 +821,11 @@ def main(argv=None):
             p.add_argument('--bind', default='127.0.0.1',
                            help='Interface to listen on. Keep 127.0.0.1; in a container use 0.0.0.0 and publish the port '
                                 "on the host's 127.0.0.1 only (the Docker image does)")
+            p.add_argument('--allow-hosts', default='', metavar='HOST[,HOST...]',
+                           help='Extra Host header values allowed to reach the dashboard, e.g. '
+                                'nas.local,192.168.1.230. Loopback is always allowed and the check is never '
+                                'disabled; the private per-launch URL is still the only credential. Only name '
+                                'hosts on a network you control.')
         if name in ('eval', 'forward', 'notes'):
             p.add_argument('--model', type=Path, required=True)
         if name in ('eval', 'forward', 'settle'):

@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.parse import urljoin
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 import priceranger_lab as lab
 import starter_forward_timer as timer
@@ -60,6 +60,24 @@ class ModelLabTests(unittest.TestCase):
                 with self.assertRaises(HTTPError) as fav_refused:
                     urlopen(urljoin(base, '/' + logo.icon), timeout=5)
                 self.assertEqual(fav_refused.exception.code, 404)
+            finally:
+                server.terminate()
+
+    def test_a_named_host_can_reach_the_dashboard_without_disabling_the_check(self):
+        # A NAS or home server serves the dashboard to another machine by naming its host header;
+        # everything unnamed must still be refused, because that refusal is the anti-rebinding guard.
+        with tempfile.TemporaryDirectory() as tmp, subprocess.Popen(
+            [sys.executable, str(lab.HERE / 'priceranger_lab.py'), 'serve', '--demo',
+             '--allow-hosts', 'nas.local', '--port', '0'],
+            cwd=tmp, stdout=subprocess.PIPE, text=True,
+        ) as server:
+            try:
+                url = server.stdout.readline().strip().split()[-1]
+                with urlopen(Request(url, headers={'Host': 'nas.local'}), timeout=5) as page:
+                    self.assertEqual(page.status, 200)
+                with self.assertRaises(HTTPError) as refused:
+                    urlopen(Request(url, headers={'Host': 'elsewhere.example'}), timeout=5)
+                self.assertEqual(refused.exception.code, 403)
             finally:
                 server.terminate()
 
