@@ -29,7 +29,8 @@ code stays private on your machine.
 
 One personal token unlocks both the REST API and MCP. Nothing here places trades or exposes our private
 trading desk. The optional Alpaca sync reads your own account with your own keys (GET requests only) and never
-stores them.
+stores them. If you build your own trading bot with this guide, it is yours: see
+[Your Bot, Your Responsibility](#your-bot-your-responsibility).
 
 ---
 
@@ -406,6 +407,23 @@ the account actually made, against the same attempt-adjusted bar. Unsealed trade
 as model evidence. Reports are self-reported and hash-chained (`exec verify`): a later edit or deletion shows, but
 the chain cannot prove the venue's numbers. Keep credentials out of reports; a `meta` key that looks like one is
 refused.
+
+#### Your Bot, Your Responsibility
+
+Model Lab is an open-source research harness. This guide shows how to build and run your own trading bot on
+Alpaca or any other venue and feed its results back here. That bot is yours:
+
+- **You run it, on your own accounts, at your own risk.** PriceRanger does not write, run, host or supervise your
+  bot, does not place, route or manage your orders, never holds keys that can trade, and is not involved in your
+  personal investments or trading decisions. Nothing in this repository places a trade.
+- **Not advice.** Nothing in this repository, the REST API, MCP or the dashboard is financial, investment, tax or
+  trading advice, or a recommendation to buy or sell anything. Forecasts, replays and forward results can be
+  wrong, and past or forward results do not guarantee future returns. Trading can lose money quickly.
+- **You are responsible** for your bot's code and every order it places, for your account and any losses, and for
+  following your broker's terms and the laws where you live. Start on a paper account, keep positions small, and
+  keep a kill switch you control.
+- **As is.** The code is provided under the [MIT License](LICENSE), without warranty of any kind, and its authors
+  and copyright holders are not liable for any claim, damages or other liability arising from its use.
 
 ---
 

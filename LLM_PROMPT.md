@@ -72,6 +72,9 @@ Two contract details catch most first models:
 
 When the member asks for a bot (Alpaca by default, or any venue they name):
 
+- Say this first, plainly: the bot and every order it places are the member's own, on their own accounts and at
+  their own risk. PriceRanger is not involved in their trading or investments, nothing here is financial advice,
+  and they should start on a paper account (README.md, "Your Bot, Your Responsibility").
 - Trade only sealed orders. Read the newest issue in `forward_ledger/<track>/issues/<ASSET>/`, act on its `trade`
   (`side`, `entry` limit or market, `take_profit`, `stop`) and keep that file's `sha256` as the order's seal.
 - On Alpaca, set `client_order_id` to `pr-<seal>-entry` (closing orders `pr-<seal>-exit-<tag>`), prefer a bracket
