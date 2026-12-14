@@ -20,7 +20,7 @@
 
 # PriceRangerAI: Model Lab, REST API & MCP
 
-Build, stress-test, and forward-prove your own financial price-range models right inside VS Code:
+Build, stress-test, and forward-prove your own financial price-range models right inside VS Code,
 with any LLM coding assistant (Copilot, Claude, Cursor, Codex, ChatGPT) or pure Python. Your model
 code stays private on your machine.
 
@@ -28,7 +28,7 @@ code stays private on your machine.
 
 | Piece | What It Is | Needs a Token? |
 |---|---|---|
-| **1. Model Lab Harness** *(Start Here)* | Open-source local web app + CLI (`priceranger_lab.py`) that grades your models against a 90% price band, explains every model in plain English and mathematics, tests buy/sell ROI goals & limit-order cancel rules, and seals forecasts and trades on a SHA-256 forward clock. | **No** for `--demo` mock data · **Yes** for 72 live markets |
+| **1. Model Lab Harness** *(Start Here)* | Open-source local web app + CLI (`priceranger_lab.py`) that grades your models against a 90% price band, explains every model in plain English and mathematics, tests buy/sell ROI goals & limit-order cancel rules, seals forecasts and trades on a SHA-256 forward clock, and reconciles your own bot's paper or live fills against that sealed record. | **No** for `--demo` mock data · **Yes** for 72 live markets |
 | **2. REST API** (`/api/band-receipts`) | 90 days of settled 1H & 4H band receipts (`anchor_close`, `band90_lo/hi`, `ewma90_lo/hi`, `realized_close`) plus every traded hourly bar's open, high, low, close and volume (`ohlcv`) for strict, leak-free walk-forward testing across 72 assets (US stocks, ETF, crypto, metals). | Member token (`PRICERANGER_TOKEN`) |
 | **3. MCP Server** (`https://priceranger.ai/mcp`) | 13 read-only Model Context Protocol tools streaming live `+1H..+4H` calibrated ranges, price ladders, touch/fill odds, and agent briefs directly into trading bots and AI agents. | Member token (`PRICERANGER_MCP_TOKEN`) |
 
@@ -102,9 +102,10 @@ your user id differs.
   `LAB_GID=100` in `.env` before `docker compose up`, or `lab_runs/` and `forward_ledger/` end up owned
   by a uid that does not exist on the host.
 - **Serving the dashboard to another machine:** `serve` accepts `--allow-hosts nas.local,192.168.1.230`
-  to widen the `Host` check that otherwise refuses everything but loopback. The check is never
-  disabled and the private per-launch URL is still the only credential, so only name hosts on a
-  network you control.
+  to widen the `Host` check that otherwise refuses everything but loopback. Names match
+  case-insensitively, and an IPv6 address goes in brackets, as a browser sends it (`[fd00::5]`). The
+  check is never disabled and the private per-launch URL is still the only credential, so only name
+  hosts on a network you control.
   Publishing the port is the other half. Compose and the README publish `127.0.0.1:8765` only, which
   no other machine can reach, so a container also needs `ports: ["8765:8765"]` in `docker-compose.yml`
   (or `docker run -p 8765:8765 ...`). That listens on all host interfaces, so restrict it with the
@@ -170,7 +171,7 @@ graded), [`lab_quantile.md`](lab_quantile.md) (regime quantiles) and [`lab_trend
 *Shown on 4H offline synthetic mock data (`SIM`).*
 
 **What you're looking at (in plain English):**
-- **The Bar to Beat (amber band):** PriceRanger's published **90% persistence band** : how far price
+- **The Bar to Beat (amber band):** PriceRanger's published **90% persistence band**: how far price
   normally moves over the next 1H or 4H based on current volatility. If your model can't beat this
   simple benchmark, it has no forecasting edge.
 - **Your Candidate Model (blue band):** Every time you or your LLM edits a Python model and runs
@@ -190,7 +191,7 @@ graded), [`lab_quantile.md`](lab_quantile.md) (regime quantiles) and [`lab_trend
 
 *Shown on 4H offline synthetic mock data (`SIM`) at a `0.15%` ROI target.*
 
-Before you ever wire a model to an exchange or broker, **Section 05** juxtaposes your buy-to-sell
+Before you ever wire a model to an exchange or broker, **Section 06** juxtaposes your buy-to-sell
 (or sell-to-buy) ROI goal directly against your model's 90% range:
 - **Order Ladder:** maps your **Take-Profit**, **Passive Limit Entry** (Market, 35%, 65%, or 100%
   to the band edge), **Anchor**, **Chase-Cancel**, and **Stop-Out** prices on one chart.
@@ -198,12 +199,12 @@ Before you ever wire a model to an exchange or broker, **Section 05** juxtaposes
   fees), **Risk: Reward ratio**, and **Max Position Size** needed to survive **5 consecutive
   stop-outs** inside your max drawdown budget.
 - **Explicit Exchange Limit-Order Cancel Rules:**
-  - **`CANCEL · CHASE`** : cancel an unfilled resting limit if price runs away without filling you.
-  - **`CANCEL · EXPIRY`** : cancel any unfilled limit **5 minutes before bar close** so stale orders
+  - **`CANCEL · CHASE`**: cancel an unfilled resting limit if price runs away without filling you.
+  - **`CANCEL · EXPIRY`**: cancel any unfilled limit **5 minutes before bar close** so stale orders
     never fill in the next volatility regime.
-  - **`STOP-OUT · CANCEL TP`** : if the stop-out level breaches, cancel the resting take-profit and
+  - **`STOP-OUT · CANCEL TP`**: if the stop-out level breaches, cancel the resting take-profit and
     exit immediately.
-  - **`REPLACE · NEW SEAL`** : cancel and replace resting limits when the next horizon seal shifts
+  - **`REPLACE · NEW SEAL`**: cancel and replace resting limits when the next horizon seal shifts
     the band by more than `0.15%`.
 - **Replay Comparison Table:** compares your model's band vs. the published 90% band on fills,
   cancelled unfilled orders, stop-outs, win rate vs. breakeven needed, net bps, and max drawdown.
@@ -256,6 +257,21 @@ return {"lo": lo, "hi": hi, "trade": {"side": "long", "entry": None, "take_profi
 [`lab_trend_trade.py`](lab_trend_trade.py) is a worked example with notes: a range from each hour's
 high and low, and a trend-following trade. It shows the contract, not an edge. The Step 3 screenshot
 above shows a sealed order, its settlement after costs and the strategy proof on the forward clock.
+
+---
+
+### Step 5: Measure Your Own Bot Against the Clock
+
+![Model Lab Step 5: a bot's paper account reconciled against the sealed forward clock](docs/img/model_lab_step5_accounts.webp)
+
+*Shown with the demo's synthetic paper bot.*
+
+The forward clock settles a sealed trade on hourly bars; a real account fills it at real prices and real fees.
+**Section 05** joins the two trade by trade for any bot you run yourself: whether both filled, entry slippage
+against the sealed limit, fees actual against sealed, and the shortfall between the clock's net and your
+account's. Model Lab only reads your account. The bot that places the orders is yours to build and run: see
+[Close the Loop](#5-close-the-loop-paper-and-live-accounts-alpaca-first-any-venue) and
+[Your Bot, Your Responsibility](#your-bot-your-responsibility).
 
 ---
 
@@ -405,6 +421,22 @@ and reports priceranger.execution.v1 events" (the contract is in [`LLM_PROMPT.md
 {"schema": "priceranger.execution.v1", "bot": "my-bot", "event_id": "e2", "type": "fill", "account": "paper", "venue": "kraken", "asset": "BTC", "at_utc": "2026-12-13T14:07:41Z", "order_id": "K-1", "qty": 0.01, "price": 47003.5, "fee": 1.17}
 ```
 
+**Plug in your own bot: your code, your account, your risk.** Model Lab never places an order, and this
+repository ships no order-placing code. A bot you write yourself, in any language and for any venue, plugs in
+through the same contract:
+
+1. **Trade only sealed orders.** Read the newest issue in `forward_ledger/<track>/issues/<ASSET>/`, act on its
+   `trade` and keep that file's `sha256` as the order's seal. To compare like with like, enter from the first
+   hourly bar that opens after the seal and close by the end of its horizon, as the clock does
+   ([Step 4](#step-4-prove-a-strategy-forward-after-costs)). A model that returns no `trade` seals ranges only.
+2. **Label every order with its seal:** the `client_order_id` on Alpaca, or `seal` in your
+   `priceranger.execution.v1` events.
+3. **Let the Lab read what happened:** `alpaca --bot NAME`, or `exec ingest` for an inbox you write.
+4. **Keep it yours.** Develop the bot in its own folder outside your clone of this repository, with its keys in
+   your environment. Start on a paper account, and go live only by your own explicit choice.
+
+[`LLM_PROMPT.md`](LLM_PROMPT.md) gives a coding assistant the same contract, so you can ask it to build one.
+
 **What you get, per bot, with paper and live kept apart:** fills against the clock (both, clock only, venue
 only), entry slippage against the sealed limit, fees actual against the sealed assumption, implementation
 shortfall (the clock's net minus the account's net), latency from seal to fill, and the day-level test on what
@@ -434,8 +466,8 @@ Alpaca or any other venue and feed its results back here. That bot is yours:
 
 # Part 2: Agentic Development Power for Trading Bots & More (MCP & Advanced Clients)
 
-Once you're comfortable with Model Lab: or if you're building **autonomous trading bots, alert
-engines, portfolio risk monitors, or multi-agent LangGraph workflows**: this repository also ships
+Once you're comfortable with Model Lab, or if you're building **autonomous trading bots, alert
+engines, portfolio risk monitors, or multi-agent LangGraph workflows**, this repository also ships
 production Python clients for the **13 read-only PriceRanger MCP tools** (`https://priceranger.ai/mcp`).
 
 Install the optional MCP client dependencies:
@@ -545,7 +577,7 @@ python priceranger_band_check.py --assets BTC,ETH,SOL,NVDA,SPY
 
 | File | Purpose | Token / LLM Needed? |
 |---|---|---|
-| `priceranger_lab.py` | **Model Lab** local web server + CLI (`serve`, `connect`, `note`, `notes`, `eval`, `forward`, `settle`, `proof`) | Optional (`--demo` needs none) |
+| `priceranger_lab.py` | **Model Lab** local web server + CLI (`serve`, `connect`, `note`, `notes`, `eval`, `forward`, `settle`, `proof`, `exec`, `alpaca`) | Optional (`--demo` needs none) |
 | `lab_ui.html` & `pricerangerai-wordmark.png` | Self-contained dark Model Lab dashboard (loopback-only, zero external calls) | None |
 | `lab_volatility.py` & `lab_quantile.py` | Two portable starter range models for Model Lab (`predict_live` contract) | None |
 | `lab_trend_trade.py` | A range model that also returns a trade, to show the strategy clock (not an edge) | None |
@@ -558,6 +590,8 @@ python priceranger_band_check.py --assets BTC,ETH,SOL,NVDA,SPY
 | `Dockerfile`, `docker-compose.yml` & `docker-entrypoint.sh` | One image with the Lab, the starter models and the research stack (see "Run the Lab in Docker") | Token at run time for live data |
 | `requirements-lab.txt` | The research stack the image ships (NumPy, pandas, SciPy, scikit-learn, XGBoost, LightGBM, statsmodels, arch, JupyterLab) | None |
 | `LLM_PROMPT.md` | Copy-paste prompt, leakage rules, and file contract for any coding LLM | None |
+| `START.md` | Hand it to an AI assistant to set everything up with you, step by step, offline first | None |
+| `env.example` & `config.yaml` | Secret-free environment template (token, optional Alpaca keys) and the LLM grader's settings | None |
 | `.vscode/tasks.json` | One-click VS Code tasks for the synthetic demo and member workspace | None |
 | `priceranger_mcp_quickstart.py` | One-call MCP research brief for bots & scripts | Token · No LLM |
 | `priceranger_mcp_tool_eval.py` | Deterministic 13-tool MCP contract sweep | Token · No LLM |
@@ -578,6 +612,9 @@ python priceranger_band_check.py --assets BTC,ETH,SOL,NVDA,SPY
 | `PRICERANGER_API_URL` / `PRICERANGER_MCP_URL` | Optional endpoint overrides (default to `https://priceranger.ai` / `https://priceranger.ai/mcp`) |
 | `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | Optional provider key for `priceranger_mcp_eval.py` only |
 | `PRICERANGER_EVAL_CONFIG` | Optional YAML config override for the LLM grader |
+| `APCA_API_KEY_ID` / `APCA_API_SECRET_KEY` | Optional: your own Alpaca keys for the read-only `alpaca` sync (`ALPACA_API_KEY` / `ALPACA_SECRET_KEY` also work). Read from the environment, never stored |
+| `ALPACA_PAPER_TRADE` | Optional: `false` points `alpaca` at the live account; paper otherwise |
+| `LAB_UID` / `LAB_GID` | Docker only: the user the container runs as (default 1000), so the files it writes stay yours |
 
 `env.example` is a secret-free template. No `.env` file is auto-loaded: on POSIX shells you can
 copy it to a gitignored `.env` and export explicitly:
@@ -593,6 +630,8 @@ set -a && source .env && set +a
   support only**: not trading advice, return promises, or simulated order-book execution.
 - Sealed trades are settled on hourly bars with a fixed cost per side: no slippage beyond it, no
   queue position, no partial fills. Treat a forward strategy result as the best case of its kind.
+- Account results are reported by your own bot. They count as model evidence only when an order names its
+  seal, and an account's profit alone does not prove a model.
 - One strategy clearing its bar is a candidate, not a guarantee. Count every attempt, and keep it
   running: edges decay.
 - Keep development replays, sealed holdouts, and live forward seals strictly separate.
@@ -606,7 +645,8 @@ python -m unittest discover -s . -p 'test_*.py' -v
 ```
 
 All tests run offline on synthetic fixtures: covering causal replay cutoffs, paired EWMA scoring,
-local SHA-256 tamper detection, Model Lab UI serving, and all 13 MCP contract checks.
+local SHA-256 tamper detection, Model Lab UI serving, execution reports (schema, hash chain, reconciliation
+and the read-only Alpaca sync), and all 13 MCP contract checks.
 
 The Tests workflow runs the same suite on Python 3.10, 3.12 and 3.13 for every push and pull request,
 with branch coverage that also follows the Lab's own subprocesses, and publishes it to Codecov. To see
@@ -628,6 +668,9 @@ The badges at the top are live and link to their evidence:
 | **Dependency audit** | `pip-audit` (PyPA) checks `requirements.txt` and `requirements-lab.txt` against known vulnerabilities on every push and daily. |
 | **Tests** | The offline suite above on three Python versions, with a coverage report in each run's summary. |
 | **codecov** | Line and branch coverage from that same run, uploaded to Codecov with GitHub's OIDC identity (no stored secret), with per-file detail. |
+
+Nothing in this repository can place an order: the only broker adapter, `lab_alpaca.py`, sends GET requests
+only, and order-placing code (bots, executors, broker SDKs) is kept out of the repository.
 
 Dependabot also alerts on vulnerable dependencies and opens security fixes, secret scanning blocks committed
 keys, and every workflow action is pinned to a commit SHA. To report a vulnerability, see
