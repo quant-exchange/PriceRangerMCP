@@ -13,6 +13,11 @@
 > on offline synthetic mock data with zero account and zero token.** When paid tokens open, one key
 > unlocks live 1H & 4H data across 72 real assets.
 
+> [!TIP]
+> **Not technical, and just want it running?** Hand [START.md](START.md) to an AI assistant and say
+> *"set up PriceRanger for me."* It walks through the offline demo, the install path, and what to do next.
+> The rest of this README is for people building and grading models.
+
 # PriceRangerAI: Model Lab, REST API & MCP
 
 Build, stress-test, and forward-prove your own financial price-range models right inside VS Code:
