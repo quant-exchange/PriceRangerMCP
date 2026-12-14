@@ -13,6 +13,14 @@ private_models/
 .lab-managed
 .lab-backup/
 
+# Order-placing code never goes in this repository (README, "Your Bot, Your Responsibility").
+# These are the team's private executor and its runtime state: keep that copy in its own folder,
+# outside this one, so neither `git add .` nor a copy here can publish it.
+alpaca_executor.py
+test_alpaca_executor.py
+executor_state/
+priceranger-executor/
+
 # Coverage output (see .coveragerc and the Tests workflow).
 .coverage
 .coverage.*
