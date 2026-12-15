@@ -270,7 +270,8 @@ return {"lo": lo, "hi": hi, "trade": {"side": "long", "entry": None, "take_profi
   **exposure** (the fills' net long or short share times the market's move, which a fixed holding
   would also have earned), **timing** (being long before rises and short before falls, beyond that)
   and **order rules** (what limits, take-profits and stops added or cost against holding each window),
-  and says so when a fixed holding would have done as well. A fill holding any of the same hourly
+  and says so when a fixed holding would have done as well (runs saved before this split get it from
+  their own trades when the Lab loads them, with no new `eval`). A fill holding any of the same hourly
   bars as an earlier fill on that asset is left out. `eval` replays the same rule on history with
   the same timing and settlement; only the sealed forward record is evidence.
 
