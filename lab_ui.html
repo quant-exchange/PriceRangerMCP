@@ -37,12 +37,20 @@ details{margin-top:12px}summary{cursor:pointer;color:var(--cyan)}.clock-grid,.pl
 .notes .math-block{display:block;margin:10px 0;padding:10px 14px;background:#121c24;border:1px solid var(--border);border-radius:8px;overflow-x:auto;white-space:pre-wrap;text-align:center}
 .notes .math sub,.notes .math sup{font-size:.72em}.notes pre.source{white-space:pre-wrap;color:var(--muted)}.notes code{background:#18232e;border-radius:4px;padding:1px 5px}.notes pre code{background:none;padding:0}.notes table{width:auto;margin:8px 0}
 .proof{margin-top:12px}.proof strong{display:block}
-@media(max-width:720px){main{padding:16px 10px}.layout,.clock-grid,.planner-grid{grid-template-columns:1fr;gap:12px}.attempts{max-height:180px}section,aside{padding:14px}.chart text{font-size:15px}#activity{margin:0}}
+.loop{margin-top:0}.loop.complete{border-color:rgba(137,225,194,.55)}#loop-progress{margin-left:auto}
+.loop-steps{list-style:none;padding:0;margin:12px 0 10px;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}
+.loop-steps button{width:100%;height:100%;text-align:left;background:#0d151e;padding:9px 10px}.loop-steps b,.loop-steps small{display:block;overflow-wrap:anywhere}
+.loop-steps b{font-size:13px}.loop-steps .locked button{opacity:.55}.loop-steps .next button{border-color:var(--cyan)}.loop-steps .next b{color:var(--cyan)}
+.loop-steps .good button{border-color:rgba(137,225,194,.55)}.loop-steps .good b{color:var(--mint)}.loop-steps .bad button{border-color:rgba(255,160,161,.5)}.loop-steps .bad b{color:var(--red)}
+.loop-steps .wait button{border-color:rgba(255,189,98,.45)}.loop-steps .wait b{color:var(--amber)}#loop-next code{color:var(--cyan);overflow-wrap:anywhere}
+@media(max-width:720px){main{padding:16px 10px}.layout,.clock-grid,.planner-grid{grid-template-columns:1fr;gap:12px}.attempts{max-height:180px}section,aside{padding:14px}.chart text{font-size:15px}#activity{margin:0}.loop-steps{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style></head>
 <body><main>
 <header><div><img class="wordmark" src="pricerangerai-wordmark.png" alt="PriceRangerAI" width="161" height="38">
 <h1>Model Lab</h1><p class="muted">Build an interval or a trade. Beat the published band, then prove it forward.</p></div>
 <div class="row"><span id="mode" class="chip"></span><span id="stream" role="status" class="chip">Connecting…</span></div></header>
+<section id="loop" class="loop" aria-label="Your loop"><div class="row"><span class="kicker">YOUR LOOP</span><span id="loop-scope" class="muted"></span><span id="loop-progress" class="chip"></span></div>
+<ol id="loop-steps" class="loop-steps"></ol><p id="loop-next" class="muted"></p><div id="loop-full"></div></section>
 <div class="controls"><span class="kicker">01 / SOURCES</span><span id="rest" class="chip">REST · not checked</span>
 <span id="mcp" class="chip">MCP · not checked</span><span id="activity" class="muted"></span></div>
 <details><summary>Editor and harness activity</summary><ol id="eventlog"></ol></details>
@@ -141,7 +149,7 @@ function renderEval(asset,h){
  if(follow || !choices.some(r=>r.id===selected))selected=choices[0]?.id;
  for(const r of choices){const s=r.assets[asset].summary,b=make('button',null,'attempt');b.setAttribute('aria-pressed',String(r.id===selected));
    b.append(make('strong',r.note||r.model),make('small',`${r.model} · ${r.model_sha256.slice(0,9)}`),make('span',`${s.pass?'PASS':'MISS'} · ${skill(s.vs_band_pct)} · ${pct(s.coverage_pct)}`,s.pass?'mint':'red'));
-   b.onclick=()=>{selected=r.id;follow=r===choices[0];renderEval(asset,h);renderClock(asset,h);renderNotes(asset,h);renderPlanner(asset,h)};list.append(b)}
+   b.onclick=()=>{selected=r.id;follow=r===choices[0];renderEval(asset,h);renderClock(asset,h);renderNotes(asset,h);renderPlanner(asset,h);renderLoop(asset,h)};list.append(b)}
  const r=choices.find(r=>r.id===selected);for(const id of ['metrics','plot','diagnostics','allassets','strategy'])empty($(id));
  $('comparison').textContent='';$('subtitle').textContent='';
  if(!r){$('title').textContent='No attempt on this asset and horizon yet';list.textContent='Run eval from a terminal or coding agent.';return}
@@ -283,20 +291,64 @@ function renderClock(asset,h){
 const AGREE={both:'both filled',clock_only:'clock filled, venue missed',venue_only:'venue filled, clock did not',neither:'neither filled',clock_pending:'clock pending'};
 function renderExecutions(){
  const box=$('accounts');empty(box);const bots=Object.entries((state.executions||{}).bots||{});
+ // Each table scrolls inside the card; a trade id is a 64-hex seal, so show its head and keep the rest on hover.
+ const wrapped=(parent,heads,rows)=>{const w=make('div',null,'tablewrap');table(w,heads,rows);parent.append(w);return w.querySelector('table')};
+ const shortId=id=>id&&id.length>24?`${id.slice(0,17)}…`:id;
  if(!bots.length){box.append(make('p','No bot reports yet. Sync an Alpaca account with “alpaca --bot NAME”, or have any bot append priceranger.execution.v1 lines to executions/<bot>/inbox.jsonl. An order that names the sealed record it acted on (on Alpaca: client_order_id pr-<seal>-entry) is reconciled against the clock.','muted'));return}
  for(const [name,b] of bots){const card=make('div',null,'proof');
   card.append(make('strong',`${name} · ${b.events} event${b.events===1?'':'s'} · ${b.intact?'chain intact':'chain broken'}${b.rejected?` · ${b.rejected} line${b.rejected===1?'':'s'} refused`:''}${b.inbox_pending_bytes?' · new lines waiting for ingest':''}`,b.intact?null:'red'));
   for(const [account,a] of Object.entries(b.accounts||{})){const s=a.sealed,u=a.unsealed;
    card.append(make('p',`${account.toUpperCase()} · ${a.venues.join(', ')} · ${s.trades} sealed trade${s.trades===1?'':'s'} · ${u.trades} unsealed${a.side_mismatches?` · ${a.side_mismatches} against the sealed side`:''}${a.unknown_seals?` · ${a.unknown_seals} naming a seal this workspace does not hold`:''}`,'muted'));
    if(s.trades){const agree=Object.entries(s.fill_agreement).map(([k,v])=>`${v} ${AGREE[k]||k}`).join(' · ')||'none settled';
-    table(card,['Closed','Fill agreement','Entry slippage','Fees a side: actual / sealed','Shortfall vs clock','Net a trade','Day-level'],
+    wrapped(card,['Closed','Fill agreement','Entry slippage','Fees a side: actual / sealed','Shortfall vs clock','Net a trade','Day-level'],
      [[`${s.closed} of ${s.trades}`,agree,bps(s.entry_slippage_bps),`${bps(s.fee_actual_bps)} / ${bps(s.fee_assumed_bps)}`,bps(s.shortfall_bps),bps(s.mean_net_bps),
        s.t==null?`${s.days} day${s.days===1?'':'s'}`:`t = ${s.t.toFixed(2)} · ${TRADE_VERDICT[s.verdict]||''}`]]);
-    if(s.fees_unreported)card.append(make('small',`${s.fees_unreported} closed trade${s.fees_unreported===1?'':'s'} without venue fees: net is before those fees.`))}
+    if(s.fees_unreported)card.append(make('small',`${s.fees_unreported} closed trade${s.fees_unreported===1?'':'s'} without venue fees: net is before those fees.`))
+    if(s.fees_in_kind)card.append(make('small',` ${s.fees_in_kind} closed long${s.fees_in_kind===1?'':'s'} paid the venue’s fee in coin: the remainder it could not sell counts as that fee.`))}
    if(u.closed)card.append(make('p',`Unsealed: ${u.closed} closed · mean ${bps(u.mean_net_bps)} a trade · ${pct(u.win_pct)} winners. Account results, not model evidence.`,'muted'))}
-  if(b.recent.length)table(card,['Trade','Asset','Side','Status','Link','Entry → exit','Net','Slippage','Shortfall'],b.recent.map(t=>[t.trade_id,t.asset,t.side||'',t.status,t.link==='sealed'?`sealed · ${t.track}`:t.link,
+  if(b.recent.length){const t=wrapped(card,['Trade','Asset','Side','Status','Link','Entry → exit','Net','Slippage','Shortfall'],b.recent.map(t=>[shortId(t.trade_id),t.asset,t.side||'',t.status,t.link==='sealed'?`sealed · ${t.track}`:t.link,
    t.entry_price==null?'':`${price(t.entry_price)} → ${price(t.exit_price)}`,bps(t.net_bps),bps(t.entry_slippage_bps),bps(t.shortfall_bps)]));
+   [...t.tBodies[0].rows].forEach((row,i)=>{row.cells[0].title=b.recent[i].trade_id})}
   box.append(card)}
+}
+// The loop at the top: one model track on one asset and horizon, from a verified token to a bot's account. A step lights
+// up once its evidence exists (mint in favour, red against, amber waiting on time or fills); the first step without
+// evidence names the command that starts it. A model that returns trades is judged on its trades, an interval model on
+// its intervals. Once every step has evidence it reads as one line, seal to account.
+function loopTrades(track){const out=[];for(const [bot,b] of Object.entries((state.executions||{}).bots||{}))
+ for(const [account,a] of Object.entries(b.accounts||{})){const s=(a.tracks||{})[track];if(s&&s.trades)out.push({bot,account,s})}return out}
+function renderLoop(asset,h){
+ const list=$('loop-steps'),next=$('loop-next'),full=$('loop-full');empty(list);empty(next);empty(full);
+ const track=$('tracks').value||'',stem=track?noteStem(track):state.runs.find(r=>r.id===selected)?.model||'';
+ const runs=state.runs.filter(r=>r.model===stem&&r.horizon===h&&r.assets[asset]),last=runs.at(-1)?.assets[asset].summary;
+ const clock=state.clocks.find(c=>c.asset===asset&&c.horizon===h&&c.model===track),proof=(state.tracks||{})[track],strat=proof?.strategy;
+ const trades=loopTrades(track),traded=trades.reduce((n,t)=>n+t.s.trades,0),closed=trades.reduce((n,t)=>n+t.s.closed,0);
+ const conn=state.connection||{},model=stem?`${stem}.py`:'your_model.py',evalCmd=`python priceranger_lab.py eval --model ${model} --assets ${asset} --horizon ${h} --end YYYY-MM-DD`;
+ const steps=[
+  ['Connect',state.demo||conn.REST?.ok&&conn.MCP?.ok?'good':conn.REST||conn.MCP?'bad':null,
+   state.demo?'simulated data':conn.REST?`REST ${conn.REST.ok?'✓':'✗'} · MCP ${conn.MCP?.ok?'✓':'✗'}`:'token not verified','python priceranger_lab.py connect','rest'],
+  ['Build',runs.length?'good':null,runs.length?`${runs.length} attempt${runs.length===1?'':'s'} · ${stem}`:`no attempt for ${stem||'a model'} yet`,evalCmd,'attempts'],
+  ['Replay',!last?null:(last.strategy?last.strategy.mean_net_bps>0:last.pass)?'good':'bad',
+   !last?'no development replay':`${last.pass?'PASS':'MISS'} ${skill(last.vs_band_pct)}${last.strategy?` · ${bps(last.strategy.mean_net_bps)} a trade`:''}`,evalCmd,'title'],
+  ['Seal',clock?.sealed?'good':null,clock?`${clock.sealed} sealed before the close`:'nothing sealed yet',
+   `python priceranger_lab.py forward --model ${model} --assets ${asset} --horizon ${h} --watch`,'forward'],
+  ['Prove',!clock?null:!clock.settled?'wait':(strat||proof)?.verdict==='proven'?'good':(strat||proof)?.verdict==='negative'?'bad':'wait',
+   !clock?'no forward record':!clock.settled?'waiting for the first close'
+   :`${clock.settled} settled · ${proof?.days??0} day${proof?.days===1?'':'s'}${strat?` · ${bps(strat.mean_net_bps)} a trade`:proof?.t!=null?` · t ${proof.t.toFixed(2)}`:''}`,
+   'the clock settles each seal once its close prints','forward'],
+  ['Trade',!traded?null:!closed?'wait':trades.some(t=>t.s.mean_net_bps>0)?'good':'bad',
+   !traded?'no account orders name these seals':`${traded} trade${traded===1?'':'s'} · ${closed} closed`,
+   'python priceranger_lab.py alpaca --bot NAME   (an order that names its seal, client_order_id pr-<seal>-entry, links back here)','accounts']];
+ const first=steps.findIndex(s=>!s[1]),word={good:'in favour',bad:'against',wait:'waiting'};
+ steps.forEach(([label,status,detail,,target],i)=>{const li=make('li',null,status||(i===first?'next':'locked')),b=make('button');b.type='button';
+  b.append(make('small',`${i+1} · ${word[status]||(i===first?'next':'later')}`),make('b',label),make('small',detail));
+  b.onclick=()=>$(target)?.closest('section,aside,.controls')?.scrollIntoView({behavior:'smooth',block:'start'});li.append(b);list.append(li)});
+ $('loop-progress').textContent=`${steps.filter(s=>s[1]).length} of ${steps.length}`;
+ $('loop-scope').textContent=`${asset} ${h}H · ${track||'pick a model track in 04'}`;
+ $('loop').classList.toggle('complete',first<0);
+ if(first>=0){next.append(`Next: ${steps[first][0].toLowerCase()} · `,make('code',steps[first][3]));return}
+ for(const {bot,account,s} of trades){const agree=Object.entries(s.fill_agreement||{}).map(([k,v])=>`${v} ${AGREE[k]||k}`).join(', ')||'none settled yet';
+  full.append(make('p',`Full loop · ${clock.sealed} sealed → ${clock.settled} settled → ${s.trades} traded by ${bot} (${account}) · ${s.closed} closed · fill agreement: ${agree} · entry slippage ${bps(s.entry_slippage_bps)} · shortfall vs clock ${bps(s.shortfall_bps)} · net ${bps(s.mean_net_bps)} a trade.`,s.closed&&s.mean_net_bps>0?'mint':'muted'))}
 }
 function plannerConfig(){
  return {
@@ -492,10 +544,10 @@ function render(){
  if(!initialized&&latest){$('horizon').value=String(latest.horizon);initialized=true}
  const names=[...new Set([...known,...(state.connection.assets||[])])],el=$('asset');pick(el,names.map(s=>[s,s]),el.value||first);
  $('scope').textContent=`${state.runs.length} saved attempts · ${known.length} assets with local evidence`;
- const h=Number($('horizon').value);renderEval(el.value,h);renderClock(el.value,h);renderNotes(el.value,h);renderPlanner(el.value,h);renderExecutions();
+ const h=Number($('horizon').value);renderEval(el.value,h);renderClock(el.value,h);renderNotes(el.value,h);renderPlanner(el.value,h);renderExecutions();renderLoop(el.value,h);
 }
 for(const id of ['asset','horizon'])$(id).onchange=()=>{follow=true;render()};
-for(const id of ['tracks','issues'])$(id).onchange=()=>{const a=$('asset').value,h=Number($('horizon').value);renderClock(a,h);renderNotes(a,h);renderPlanner(a,h)};
+for(const id of ['tracks','issues'])$(id).onchange=()=>{const a=$('asset').value,h=Number($('horizon').value);renderClock(a,h);renderNotes(a,h);renderPlanner(a,h);renderLoop(a,h)};
 $('notes-model').onchange=()=>{notesPick=$('notes-model').value;renderNotes($('asset').value,Number($('horizon').value))};
 for(const id of ['plan-side','plan-roi','plan-entry','plan-stop','plan-cost','plan-dd']){const el=$(id);el.onchange=el.oninput=()=>renderPlanner($('asset').value,Number($('horizon').value));}
 let generation=0,retry=null;async function refresh(){const g=++generation;clearTimeout(retry);try{const response=await fetch('state',{cache:'no-store'});if(!response.ok)throw Error(`HTTP ${response.status}`);

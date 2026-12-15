@@ -355,11 +355,12 @@ def ingest_bot(directory, name, lines, now):
 
 
 def same_reported(stored, raw):
-    """A re-sent event: the same values as the accepted one, allowing for normalisation (case, number types)."""
+    """A re-sent event: the same values as the accepted one, allowing for normalisation (case, number types) and for
+    a venue re-serialising the same time below a millisecond (Alpaca's created_at jitters between reads)."""
     for key, value in raw.items():
         if key == 'at_utc':
             try:
-                if parse_at(value) != parse_at(stored['at_utc']):
+                if abs(parse_at(value) - parse_at(stored['at_utc'])) >= timedelta(milliseconds=1):
                     return False
             except ValueError:
                 return False
@@ -380,6 +381,23 @@ def same_reported(stored, raw):
 def vwap(fills):
     qty = sum(f['qty'] for f in fills)
     return (sum(f['qty'] * f['price'] for f in fills) / qty if qty else None), qty
+
+
+# A venue that takes a crypto buy's fee out of the coin received (Alpaca) leaves a long holding less than it bought,
+# and a bot can only sell what it holds. A long whose exits are all done and sold within this fraction of its entry is
+# closed, the unsold remainder counted as a fee paid in kind. Twice Alpaca's highest crypto taker rate (25 bps).
+FEE_IN_KIND_LIMIT = 0.005
+
+
+def exits_done(exits, fills, closed_by):
+    """True when no exit order can still fill: each is fully filled or ended (canceled, expired, rejected)."""
+    for order in exits:
+        if closed_by.get(order['order_id']):
+            continue
+        filled = sum(f['qty'] for f in fills[order['order_id']])
+        if not order.get('qty') or filled < order['qty'] * (1 - 1e-6):
+            return False
+    return True
 
 
 def build_trades(events):
@@ -430,13 +448,22 @@ def build_trades(events):
                      fees_reported=bool(all_fills) and all('fee' in f for f in all_fills))
         if exit_qty > entry_qty * (1 + 1e-6):
             trade['problems'].append('exits exceed entries')
+        in_kind = 0.0
+        if (trade['side'] == 'long' and exit_fills and entry_qty * (1 - FEE_IN_KIND_LIMIT) <= exit_qty < entry_qty * (1 - 1e-6)
+                and exits_done(exits, fills, closed_by)):
+            in_kind = entry_qty - exit_qty
         if not entry_qty:
             ended = all(closed_by.get(o['order_id']) for o in entries)
             trade['status'] = 'unfilled' if ended else 'working'
-        elif not (entry_price and exit_price):
+        elif not entry_price or (exit_fills and not exit_price):
             trade['problems'].append('fills without a usable price')
-        elif exit_qty >= entry_qty * (1 - 1e-6):
+        elif exit_qty >= entry_qty * (1 - 1e-6) or in_kind:
             trade['status'] = 'closed'
+            if in_kind:
+                trade['fee_in_kind_qty'] = in_kind
+                # Unless the entry already reports its fee (an estimate covers it), the coin the venue kept is the fee.
+                if not any('fee' in f for f in entry_fills):
+                    trade['fees'] += in_kind * exit_price
             sign = 1 if trade['side'] == 'long' else -1
             entry_notional, exit_notional = entry_price * entry_qty, exit_price * exit_qty
             trade['gross_bps'] = sign * (exit_price / entry_price - 1.0) * 1e4
@@ -500,6 +527,7 @@ def summarize(trades, proof, verdict):
            'mean_net_bps': mean(t['net_bps'] for t in closed),
            'total_net_pct': sum(t['net_bps'] for t in closed) / 100,
            'fees_unreported': sum(not t['fees_reported'] for t in closed),
+           'fees_in_kind': sum(bool(t.get('fee_in_kind_qty')) for t in closed),
            'fee_actual_bps': mean(t.get('fee_bps_per_side') for t in closed),
            'fee_assumed_bps': mean(t.get('fee_assumed_bps') for t in closed),
            'entry_slippage_bps': mean(t.get('entry_slippage_bps') for t in trades),

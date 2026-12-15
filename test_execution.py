@@ -87,6 +87,47 @@ class ExecutionLedgerTests(unittest.TestCase):
         self.assertEqual(ex.ingest(self.root, 'bot1', [json.dumps(reused)], now=NOW)['bot1']['rejected'], 1)
         self.assertIn('already used for a different event', self.rejected()[-1])
 
+    def test_a_long_that_paid_its_fee_in_coin_closes(self):
+        # Alpaca keeps a crypto buy's fee out of the coin received, so the bot sells what it holds: 25 bps short.
+        def trip(prefix, exit_qty, exit_order_qty=None, entry_fee=None):
+            fill = {'qty': 2, 'price': 100.0, **({'fee': entry_fee} if entry_fee is not None else {})}
+            return [event('order', f'{prefix}-o1', at_utc='2026-12-13T14:00:00Z', order_id=f'{prefix}-A', trade_id=prefix,
+                          side='buy', role='entry', kind='limit', qty=2, limit_price=100.0),
+                    event('fill', f'{prefix}-f1', at_utc='2026-12-13T14:05:00Z', order_id=f'{prefix}-A', **fill),
+                    event('order', f'{prefix}-o2', at_utc='2026-12-13T15:00:00Z', order_id=f'{prefix}-B', trade_id=prefix,
+                          side='sell', role='exit', kind='market', qty=exit_order_qty or exit_qty, reason='stop'),
+                    event('fill', f'{prefix}-f2', at_utc='2026-12-13T15:00:01Z', order_id=f'{prefix}-B', qty=exit_qty,
+                          price=100.0)]
+        write_inbox(self.root, trip('coin', 1.995) + trip('half', 1.0) + trip('working', 1.995, exit_order_qty=2)
+                    + trip('estimated', 1.995, entry_fee=0.05))
+        self.assertEqual(ex.ingest(self.root, now=NOW)['bot1']['rejected'], 0)
+        events, _ = ex.read_ledger(self.root / 'bot1' / 'ledger.jsonl')
+        trades = {t['trade_id']: t for t in ex.build_trades(events)}
+        self.assertEqual(trades['coin']['status'], 'closed')
+        self.assertAlmostEqual(trades['coin']['fee_in_kind_qty'], 0.005)
+        self.assertAlmostEqual(trades['coin']['net_bps'], -25.0)   # flat price: the coin the venue kept is the cost
+        self.assertEqual(trades['half']['status'], 'open')         # a real partial exit is not a fee
+        self.assertEqual(trades['working']['status'], 'open')      # the exit order can still fill
+        self.assertEqual(trades['estimated']['status'], 'closed')
+        self.assertAlmostEqual(trades['estimated']['fees'], 0.05)  # the entry's reported fee covers it, not twice
+
+    def test_a_filled_entry_with_no_exit_fill_yet_is_open(self):
+        write_inbox(self.root, round_trip()[:2])
+        ex.ingest(self.root, now=NOW)
+        events, _ = ex.read_ledger(self.root / 'bot1' / 'ledger.jsonl')
+        trade = ex.build_trades(events)[0]
+        self.assertEqual((trade['status'], trade['problems']), ('open', []))
+
+    def test_a_resent_event_may_carry_its_time_re_serialised_below_a_millisecond(self):
+        # Alpaca re-reports an order's created_at with sub-microsecond jitter between reads; that is the same event.
+        write_inbox(self.root, round_trip())
+        ex.ingest(self.root, now=NOW)
+        jitter = dict(round_trip()[0], at_utc='2026-12-13T14:00:00.000001Z')
+        moved = dict(round_trip()[0], at_utc='2026-12-13T14:00:02Z')
+        counts = ex.ingest(self.root, 'bot1', [json.dumps(jitter), json.dumps(moved)], now=NOW)['bot1']
+        self.assertEqual((counts['duplicate'], counts['rejected']), (1, 1))
+        self.assertIn('already used for a different event', self.rejected()[-1])
+
     def test_hostile_lines_are_refused_without_stopping_the_inbox(self):
         good = round_trip()
         hostile = ['{"schema": "priceranger.execution.v1", "bot": "bot1", "event_id": "n", "type": "order", '
