@@ -117,6 +117,11 @@ function strategyProof(s,label){const box=make('div',null,'proof');
  box.append(make('p',s.t==null?`${s.days} trading day${s.days===1?'':'s'} so far. The day-level test needs at least 3.`
   :`Net positive on ${s.days_positive} of ${s.days} days · mean ${bps(s.mean_daily_bps)} a day · day-level t = ${s.t.toFixed(2)}. ${s.verdict?TRADE_VERDICT[s.verdict]:'A development replay is not forward evidence.'}`,'muted'));
  return box}
+// eval --costs-from BOT: where this asset's cost per side came from.
+function costLine(c){const n=`${c.measured_trades} round trip${c.measured_trades===1?'':'s'}`;
+ if(c.source==='measured')return `Costs measured on ${c.bot}’s ${c.account} account: ${c.fee_bps_per_side.toFixed(1)} bps a side over ${n}.`;
+ if(c.source==='floor')return `${c.bot}’s ${c.account} account paid ${c.measured_bps_per_side.toFixed(1)} bps a side over ${n}, under the ${c.fee_bps_per_side} bps floor, so the floor applies.`;
+ return `Costs: the default ${c.fee_bps_per_side} bps a side. ${c.bot} has ${n} of the ${c.min_trades} needed to measure them.`}
 function orderLine(v){const o=v.trade,r=v.trade_result;if(o.side==='flat')return 'Order: flat (no trade).';
  return `Order: ${o.side.toUpperCase()} · ${o.entry==null?'market at the next bar’s open':`limit ${price(o.entry)}`} · take-profit ${price(o.take_profit)} · stop ${price(o.stop)} · ${v.fee_bps} bps a side → `+
   (!r?'awaiting its bars.':!r.filled?'not filled.':`filled ${price(r.entry_price)} (${r.entry_bar_utc} bar), exit ${price(r.exit_price)} on ${r.exit_reason.replace('_','-')}, net ${bps(r.net_bps)}.`)}
@@ -163,7 +168,8 @@ function renderEval(asset,h){
  const older=choices.slice(choices.indexOf(r)+1).find(p=>{const prev=p.assets[asset].series;return prev.length===series.length&&p.source===r.source&&prev.every((x,i)=>x.target===series[i].target&&x.close===series[i].close&&x.published[0]===series[i].published[0]&&x.published[1]===series[i].published[1]&&x.anchor===series[i].anchor)});
  $('comparison').textContent=(s.note?`${s.note} `:'')+(older?`On identical receipts vs "${older.note||older.model}": ${(s.vs_band_pct-older.assets[asset].summary.vs_band_pct).toFixed(2)} percentage points of skill. `:'')+`Interval score: ${s.model_is.toFixed(3)} model / ${s.band_is.toFixed(3)} band. ${s.ewma_n}/${s.n} paired EWMA rows.`;
  if(s.strategy){$('strategy').append(strategyProof(s.strategy,'Strategy replay (development)'),
-  make('small','Each order trades from the first bar that opens after its anchor bar closes, as a forward seal does, and settles on hourly highs and lows after costs.'))}
+  make('small','Each order trades from the first bar that opens after its anchor bar closes, as a forward seal does, and settles on hourly highs and lows after costs.'));
+  const c=r.costs&&r.costs[asset];if(c)$('strategy').append(make('small',' '+costLine(c)))}
  const strat=Object.values(r.assets).some(v=>v.summary.strategy);
  table($('allassets'),['Asset','Rows','vs band','Coverage','Replay gate',...(strat?['Fills','Net / trade']:[])],[...Object.entries(r.assets).map(([k,v])=>[k,v.summary]),['Pooled',r.summary]].map(([k,v])=>[k,v.n,skill(v.vs_band_pct),pct(v.coverage_pct),v.pass?'PASS':'MISS',
   ...(strat?[v.strategy?String(v.strategy.filled):'—',v.strategy?bps(v.strategy.mean_net_bps):'—']:[])]));

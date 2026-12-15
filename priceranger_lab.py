@@ -37,6 +37,8 @@ HOUR = timedelta(hours=1)
 # Pinned to the exact model version when eval or forward runs, and shown beside its evidence in the Lab.
 NOTE_SECTIONS = ('Plain English', 'The math')
 NOTE_LIMIT = 64 * 1024
+# `eval --costs-from BOT` replaces an asset's default cost only after this many measured round trips.
+MIN_COST_TRADES = 10
 SYMBOL = re.compile(r'[A-Z][A-Z0-9.-]{0,14}')
 
 
@@ -393,17 +395,51 @@ def diagnostics(rows):
     return {k: summary(v) for k, v in sorted(groups.items())}
 
 
-def save_run(args, model, digest, payloads, end, source):
-    by_asset = {}
+def bot_costs(args):
+    """Each asset's measured cost per side for `eval --costs-from BOT`: the bot's reconciled, sealed round trips
+    (lab_execution.measured_costs), from whichever of its accounts has the most of them on that asset."""
+    state = snapshot(args.runs_dir, args.ledger_dir, inventory(args.runs_dir, args.ledger_dir, args.exec_dir),
+                     executions=args.exec_dir)
+    bot = state['executions']['bots'].get(args.costs_from)
+    if bot is None:
+        raise ValueError(f'--costs-from: no reports from bot {args.costs_from!r} under {args.exec_dir}')
+    if not bot['intact']:
+        raise ValueError(f'--costs-from: the ledger of bot {args.costs_from!r} fails verification (exec verify)')
+    best = {}
+    for account, numbers in bot['accounts'].items():
+        for asset, cost in numbers['costs'].items():
+            if cost['trades'] > best.get(asset, {}).get('trades', 0):
+                best[asset] = {**cost, 'account': account}
+    return best
+
+
+def replay_cost(payload, args, measured):
+    """The cost per side to replay one asset at, and a record of where it came from. A measurement only ever raises
+    the cost: a few lucky fills must not make a replay cheaper than the default (or --fee-bps)."""
+    floor = timer.default_fee_bps(payload.get('asset_class')) if args.fee_bps is None else args.fee_bps
+    found = measured.get(payload['asset'])
+    record = {'bot': args.costs_from, 'measured_trades': found['trades'] if found else 0, 'min_trades': MIN_COST_TRADES}
+    if not found or found['trades'] < MIN_COST_TRADES:
+        return floor, record | {'fee_bps_per_side': floor, 'source': 'default'}
+    cost = max(floor, found['cost_bps_per_side'])
+    return cost, record | {'fee_bps_per_side': cost, 'source': 'measured' if cost > floor else 'floor',
+                           'measured_bps_per_side': found['cost_bps_per_side'], 'account': found['account']}
+
+
+def save_run(args, model, digest, payloads, end, source, measured=None):
+    by_asset, costs = {}, {}
     fee = getattr(args, 'fee_bps', None)
     for p in payloads:
+        if measured is not None:
+            fee, costs[p['asset']] = replay_cost(p, args, measured)
         rows = evaluate(p, model, end, args.points, args.warmup_days, fee_bps=fee)
         by_asset[p['asset']] = {'series': rows, 'summary': summary(rows), 'diagnostics': diagnostics(rows)}
     all_rows = [r for a in by_asset.values() for r in a['series']]
     run = {'schema': 1, 'id': uuid.uuid4().hex, 'at': timer.utc_now().isoformat(),
            'source': source, 'model': model.__name__, 'model_sha256': digest, 'note': args.note,
            'horizon': args.horizon, 'end_exclusive': end.isoformat(), 'warmup_days': args.warmup_days,
-           'points_per_asset': args.points, 'summary': summary(all_rows), 'assets': by_asset}
+           'points_per_asset': args.points, 'summary': summary(all_rows), 'assets': by_asset,
+           **({'costs': costs} if measured is not None else {})}
     # A CLI publishes one complete JSONL event only after all assets were evaluated.
     append_json(args.runs_dir / 'history.jsonl', run)
     event(args, 'eval.completed', f'{model.__name__}: {len(all_rows)} paired targets graded.', run_id=run['id'])
@@ -413,12 +449,13 @@ def save_run(args, model, digest, payloads, end, source):
 def eval_live(args):
     model, digest = model_file(args.model)
     warn_notes(attach_notes(args, args.model, model, digest))
+    measured = bot_costs(args) if args.costs_from else None
     token = timer.resolve_token()
     end = datetime.fromisoformat(args.end).replace(tzinfo=timezone.utc)
     event(args, 'eval.started', f'Replaying {model.__name__} · {args.horizon}H · {", ".join(args.assets)}.',
           model_sha256=digest)
     payloads = [receipts(s, args.horizon, token) for s in args.assets]
-    run = save_run(args, model, digest, payloads, end, 'REST development replay')
+    run = save_run(args, model, digest, payloads, end, 'REST development replay', measured)
     # Scores only: the per-row series and diagnostics are in lab_runs/history.jsonl and the Lab.
     print(json.dumps({k: v for k, v in run.items() if k != 'assets'} | {
         'by_asset': {k: v['summary'] for k, v in run['assets'].items()}
@@ -946,9 +983,9 @@ def main(argv=None):
     for name in ('serve', 'connect', 'eval', 'forward', 'settle', 'note', 'notes', 'proof', 'exec', 'alpaca'):
         p = commands.add_parser(name)
         p.add_argument('--runs-dir', type=Path, default=Path('lab_runs'))
-        if name in ('serve', 'forward', 'settle', 'proof', 'exec'):
+        if name in ('serve', 'eval', 'forward', 'settle', 'proof', 'exec'):
             p.add_argument('--ledger-dir', type=Path, default=Path('forward_ledger'))
-        if name in ('serve', 'forward', 'proof', 'exec', 'alpaca'):
+        if name in ('serve', 'eval', 'forward', 'proof', 'exec', 'alpaca'):
             p.add_argument('--exec-dir', type=Path, default=Path('executions'),
                            help='Paper and live bot reports, one folder per bot (see README, "Connect a bot")')
         if name == 'exec':
@@ -988,6 +1025,10 @@ def main(argv=None):
             p.add_argument('--points', type=int, default=48, help='Most recent non-overlapping targets per asset')
             p.add_argument('--warmup-days', type=int, default=14)
             p.add_argument('--note', default='')
+            p.add_argument('--costs-from', metavar='BOT',
+                           help='Replay each asset at the cost per side this bot actually paid (fees, slippage and '
+                                f'timing on its sealed round trips) once it has {MIN_COST_TRADES}; never below the '
+                                'default or --fee-bps. Reads --exec-dir and --ledger-dir')
         if name == 'forward':
             p.add_argument('--watch', action='store_true', help='Repeat with this frozen entry file until stopped')
             p.add_argument('--interval-minutes', type=int, default=15)

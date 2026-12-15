@@ -250,7 +250,8 @@ return {"lo": lo, "hi": hi, "trade": {"side": "long", "entry": None, "take_profi
   `take_profit` and `stop` are optional prices on the right side of the entry.
 - **Sealed with its cost.** The order and its cost per side are sealed before the bar, like the band.
   The defaults are **25 bps a side for crypto** (a retail taker fee) and **2 bps for stocks and
-  metals** (about half a spread); change them with `--fee-bps`.
+  metals** (about half a spread); change them with `--fee-bps`, or replay at what your own account
+  paid with `eval --costs-from BOT` ([Close the Loop](#5-close-the-loop-paper-and-live-accounts-alpaca-first-any-venue)).
 - **No head start.** An order trades from the **first hourly bar that opens after it was sealed**,
   about an hour after the anchor price it was built on, and is held for at most the horizon.
 - **Settled on highs and lows, conservatively.** It exits at the first bar that reaches the stop or
@@ -487,7 +488,7 @@ The forward clock proves what a model committed to. The account proves what the 
 slippage and fees. Model Lab reconciles the two trade by trade, so the intelligence loop runs on live feedback:
 
 `eval` (replay) → `forward` (sealed order) → your bot on a paper or live account → `alpaca` or `exec ingest`
-(what actually happened) → back to `eval`.
+(what actually happened) → back to `eval --costs-from BOT` (the next replay at what the account really paid).
 
 **Alpaca, the default venue.** Put your keys in `.env` (`APCA_API_KEY_ID`, `APCA_API_SECRET_KEY`; paper unless
 `ALPACA_PAPER_TRADE=false`), then sync:
@@ -544,6 +545,18 @@ the account actually made, against the same attempt-adjusted bar. Unsealed trade
 as model evidence. Reports are self-reported and hash-chained (`exec verify`): a later edit or deletion shows, but
 the chain cannot prove the venue's numbers. Keep credentials out of reports; a `meta` key that looks like one is
 refused.
+
+**Feed what you paid back into replay.** `eval --costs-from BOT` replays each asset at the cost per side that bot's
+account really paid. On every sealed round trip that both the clock and the account filled, that is the clock's
+assumed cost plus half the shortfall: fees, slippage and timing as the account paid them, averaged per asset from
+whichever of the bot's accounts has the most. It applies once an asset has **10** such round trips, and it **never
+goes below** the default or `--fee-bps`: paper fills are simulated, and a few lucky fills must not make a replay look
+cheaper. Each run records the cost it used and why (`costs` in `lab_runs/history.jsonl`, and under the strategy
+replay in the Lab).
+
+```bash
+python priceranger_lab.py eval --model my_model.py --assets BTC,NVDA --end 2026-12-15 --costs-from my-alpaca-paper
+```
 
 #### Your Bot, Your Responsibility
 
