@@ -39,6 +39,8 @@ NOTE_SECTIONS = ('Plain English', 'The math')
 NOTE_LIMIT = 64 * 1024
 # `eval --costs-from BOT` replaces an asset's default cost only after this many measured round trips.
 MIN_COST_TRADES = 10
+# trade_summary's split of a strategy's mean gross (see its docstring).
+GROSS_SPLIT = ('mean_gross_bps', 'exposure_bps', 'timing_bps', 'order_rules_bps')
 SYMBOL = re.compile(r'[A-Z][A-Z0-9.-]{0,14}')
 
 
@@ -369,7 +371,7 @@ def trade_summary(trades, pending=0):
     for t in filled:
         days[t['entry_bar_utc'][:10]].append(t['net_bps'])
     fees = sorted({t['fee_bps_per_side'] for t in orders})
-    split = dict.fromkeys(('mean_gross_bps', 'exposure_bps', 'timing_bps', 'order_rules_bps'))
+    split = dict.fromkeys(GROSS_SPLIT)
     if filled:
         sides = [1 if t['side'] == 'long' else -1 for t in filled]
         drifts = [t['drift_bps'] for t in filled]
@@ -386,6 +388,21 @@ def trade_summary(trades, pending=0):
             'long_pct': 100 * statistics.fmean(t['side'] == 'long' for t in filled) if filled else None,
             'mean_drift_bps': statistics.fmean(t['drift_bps'] for t in filled) if filled else None,
             **split, 'fee_bps_per_side': fees[0] if len(fees) == 1 else None, **pnl_proof(days)}
+
+
+def backfill_split(run):
+    """A run saved before the Lab split a strategy's gross gets the split from its own settled trades when it is
+    loaded, so seeing it never needs another `eval` (which would count as another attempt). Display only."""
+    pooled = []
+    for asset in (run.get('assets') or {}).values():
+        trades = [r['trade'] for r in asset.get('series') or [] if r.get('trade')]
+        pooled += trades
+        strategy = (asset.get('summary') or {}).get('strategy')
+        if strategy is not None and 'timing_bps' not in strategy:
+            strategy.update({k: v for k, v in trade_summary(trades).items() if k in GROSS_SPLIT})
+    strategy = (run.get('summary') or {}).get('strategy')
+    if strategy is not None and 'timing_bps' not in strategy:
+        strategy.update({k: v for k, v in trade_summary(pooled).items() if k in GROSS_SPLIT})
 
 
 def attempt_bar(count):
@@ -629,6 +646,7 @@ def snapshot(runs, ledger, files, demo=False, executions=None):
                             if path.name == 'events.jsonl':
                                 state['events'].append(run)
                             else:
+                                backfill_split(run)
                                 state['runs'].append(run)
                         except (ValueError, KeyError, TypeError) as err:
                             state['errors'].append(f'{path.name} line {number}: {err}')

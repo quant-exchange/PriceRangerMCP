@@ -506,6 +506,26 @@ class ModelLabTests(unittest.TestCase):
         self.assertEqual(split([fill('long', 80, 50, 1)]), [50, 80, 0, -30])
         self.assertIsNone(lab.trade_summary([])['timing_bps'])
 
+    def test_runs_saved_before_the_split_get_it_on_load_without_another_eval(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            args = argparse.Namespace(runs_dir=root / 'runs', ledger_dir=root / 'clock')
+            lab.seed_demo(args)
+
+            def loaded():
+                return lab.snapshot(args.runs_dir, args.ledger_dir, lab.inventory(args.runs_dir, args.ledger_dir))['runs']
+
+            fresh = loaded()
+            self.assertTrue(any('strategy' in r['summary'] for r in fresh))
+            history = args.runs_dir / 'history.jsonl'
+            older = [json.loads(line) for line in history.read_text().splitlines()]
+            for run in older:
+                for s in [run['summary']] + [a['summary'] for a in run['assets'].values()]:
+                    for key in lab.GROSS_SPLIT:
+                        (s.get('strategy') or {}).pop(key, None)
+            history.write_text(''.join(json.dumps(run) + '\n' for run in older))
+            self.assertEqual(loaded(), fresh)
+
     def test_forward_fills_sealed_an_hour_apart_on_a_4h_clock_count_once(self):
         class Trader:
             @staticmethod
