@@ -137,7 +137,9 @@ A model may also return a trading rule beside its band, which the Lab seals and 
 
 - **Timing:** an order trades from the **first hourly bar that opens after its seal** (in replay:
   after the anchor bar closes, which is the same bar) and is held for at most `horizon_hours` bars.
-  Prices that moved in that first hour are not yours.
+  Prices that moved in that first hour are not yours. `receipts_payload['decided_at_utc']` is that
+  moment: the order trades the first `horizon_hours` bars that open after it. For a 1H forecast that is
+  the bar *after* the target bar, so key any time-of-day or session rule off these bars, not the target.
 - **Settlement:** market orders fill at that bar's open; a limit fills when a bar trades through it
   (at the open if it opens beyond). The first bar reaching the stop or take-profit exits there; a
   bar reaching both counts the stop; a bar opening beyond a level exits at its open; no
@@ -151,7 +153,9 @@ A model may also return a trading rule beside its band, which the Lab seals and 
 
 - **Replay:** for each traded test target the Lab calls the model with only earlier settled
   receipt rows and bars **strictly before the anchor bar's start**, plus the price and band actually
-  published at that anchor. The current row's settled close is never a model input. The first
+  published at that anchor. The current row's settled close is never a model input. Forward runners
+  pass exactly the same view, so a model written for `eval` behaves the same live; each seal records
+  the harness-measured `inputs` beside the model's own `train_rows`. The first
   14 calendar days are warm-up; 4H targets are non-overlapping **per asset**. `--points` limits
   the last eligible targets per asset (use a small number first for models that refit on every call).
 - **Score:** lower 90% Winkler interval score (% of the published anchor) is better.

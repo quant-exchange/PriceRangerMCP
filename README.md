@@ -229,6 +229,9 @@ Before you ever wire a model to an exchange or broker, **Section 06** juxtaposes
 Once a model clears historical replay, put it on the **Local SHA-256 Forward Clock**:
 - Before the next 1H or 4H bar closes, Model Lab writes a **write-once JSON seal** with a 64-char
   `SHA-256` checksum (`forward_ledger/<model>-<hash>/issues/`).
+- **Same inputs as replay.** Every forward runner hands the model the view `eval` gives it: receipt
+  rows, close bars and OHLCV bars from before the anchor bar, nothing later. Each seal records what
+  the harness passed in (`inputs`: rows, bars, ohlcv) beside the model's own `train_rows`.
 - After the bar settles, `settle` (or `forward`) grades the sealed prediction against the actual
   settled close and verifies every hash automatically: no edits, no backdating, no hindsight.
 - Each track gets a **day-level proof**: every UTC day counts once, and the bar it must clear rises
@@ -253,14 +256,21 @@ return {"lo": lo, "hi": hi, "trade": {"side": "long", "entry": None, "take_profi
   metals** (about half a spread); change them with `--fee-bps`, or replay at what your own account
   paid with `eval --costs-from BOT` ([Close the Loop](#5-close-the-loop-paper-and-live-accounts-alpaca-first-any-venue)).
 - **No head start.** An order trades from the **first hourly bar that opens after it was sealed**,
-  about an hour after the anchor price it was built on, and is held for at most the horizon.
+  about an hour after the anchor price it was built on, and is held for at most the horizon. Every
+  payload says when that is: the order trades the first `horizon_hours` bars that open after
+  `receipts_payload['decided_at_utc']`, so time-of-day and session logic can key off the bars the
+  order really trades, not the band's target window.
 - **Settled on highs and lows, conservatively.** It exits at the first bar that reaches the stop or
   take-profit; a bar that reaches both counts the **stop**, a bar that opens beyond a level exits at
   its open, and a take-profit cannot fill in a bar where a limit entry filled after the open.
   Otherwise it exits at the last bar's close.
 - **Graded by day, beside the market.** The Lab reports fills, winners, the mean net return a trade
   and a day-level t test that it makes money, next to the market's own move over the same windows
-  (a long-only rule in a rising market shows what it rode). A fill holding any of the same hourly
+  (a long-only rule in a rising market shows what it rode). It also splits the mean gross into
+  **exposure** (the fills' net long or short share times the market's move, which a fixed holding
+  would also have earned), **timing** (being long before rises and short before falls, beyond that)
+  and **order rules** (what limits, take-profits and stops added or cost against holding each window),
+  and says so when a fixed holding would have done as well. A fill holding any of the same hourly
   bars as an earlier fill on that asset is left out. `eval` replays the same rule on history with
   the same timing and settlement; only the sealed forward record is evidence.
 

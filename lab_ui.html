@@ -114,6 +114,8 @@ function strategyProof(s,label){const box=make('div',null,'proof');
   s.verdict==='proven'?'mint':s.mean_net_bps<0?'red':null));
  if(!s.filled){box.append(make('p',s.orders?'No order has filled yet.':'Flat on every settled issue so far.','muted'));return box}
  box.append(make('p',`Mean ${bps(s.mean_net_bps)} a trade after ${s.fee_bps_per_side==null?'each order’s sealed cost':`${s.fee_bps_per_side} bps a side`} · ${pct(s.win_pct)} winners · total ${skill(s.total_net_pct)} · long on ${pct(s.long_pct)} of fills · the market moved ${bps(s.mean_drift_bps)} over the same windows.`,'muted'));
+ if(s.timing_bps!=null){const rode=s.timing_bps<=0&&s.mean_gross_bps>0&&s.exposure_bps>=s.mean_gross_bps;
+  box.append(make('p',`Of a mean gross of ${bps(s.mean_gross_bps)}: ${bps(s.exposure_bps)} from net exposure to the market’s move, ${bps(s.timing_bps)} from timing, ${bps(s.order_rules_bps)} from limits, take-profits and stops.${rode?` A fixed ${s.long_pct>=50?'long':'short'} holding over the same windows would have done as well: this is the market’s move, not timing.`:''}`,rode?'red':'muted'))}
  box.append(make('p',s.t==null?`${s.days} trading day${s.days===1?'':'s'} so far. The day-level test needs at least 3.`
   :`Net positive on ${s.days_positive} of ${s.days} days · mean ${bps(s.mean_daily_bps)} a day · day-level t = ${s.t.toFixed(2)}. ${s.verdict?TRADE_VERDICT[s.verdict]:'A development replay is not forward evidence.'}`,'muted'));
  return box}
