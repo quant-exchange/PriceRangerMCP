@@ -386,6 +386,13 @@ python priceranger_lab.py proof
 
 Full rules, leakage guardrails, and file schemas are documented in [`LLM_PROMPT.md`](LLM_PROMPT.md).
 
+**Your loop, at the top of the dashboard.** One strip follows the model track picked in panel 04 on the current asset and
+horizon through six steps: Connect, Build (attempts), Replay, Seal, Prove (settled forward days) and Trade (account orders
+that name their seal). A step lights up once its evidence exists: mint when it favours the model, red when it does not,
+amber while it waits on time or fills. A model that returns trades is judged on its trades, an interval model on its
+intervals. The first step without evidence shows the command that starts it, and once all six have evidence the strip
+reads as one line from seal to account: fill agreement, entry slippage, shortfall against the clock and net per trade.
+
 ### 5. Close the Loop: Paper and Live Accounts (Alpaca First, Any Venue)
 
 The forward clock proves what a model committed to. The account proves what the market gave it: fills,
@@ -408,6 +415,11 @@ stores your keys. Your bot places the orders. To link an order to the sealed for
 seal in its `client_order_id`: `pr-<seal sha256>-entry` for the order that opens the trade and
 `pr-<seal sha256>-exit-<tag>` for one that closes it. Bracket legs inherit their parent's seal. The seal is the
 `sha256` in the issue file `forward` wrote: `forward_ledger/<track>/issues/<ASSET>/<YYYYMMDDTHH>.json`.
+
+**Crypto fees paid in coin.** Alpaca takes a crypto buy's fee out of the coin received, so a long holds, and can
+sell, a little less than it bought. A long whose exits are all done and sold within 0.5% of its entry counts as
+closed, and the coin the venue kept counts as the buy's fee unless the entry already reports one (`--crypto-fee-bps`
+estimates both sides instead). Alpaca does not report the sale's fee, charged in dollars, per order.
 
 **Any other venue or bot, in any language.** Append one JSON object per line to `executions/<bot>/inbox.jsonl`
 (open, append, close) in the schema `priceranger.execution.v1` ([`execution_v1.schema.json`](execution_v1.schema.json)):
