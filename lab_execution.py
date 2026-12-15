@@ -541,6 +541,20 @@ def summarize(trades, proof, verdict):
     return out
 
 
+def measured_costs(trades):
+    """Per asset, from closed trades that the venue and the sealed clock both filled: the cost per side at which the
+    clock's net would have matched what the account booked. The clock charged `fee_assumed_bps` a side, so that cost
+    is fee_assumed + shortfall / 2: fees, slippage and timing as the account actually paid them."""
+    by_asset = defaultdict(list)
+    for t in trades:
+        if t['status'] == 'closed' and t.get('shortfall_bps') is not None and t.get('fee_assumed_bps') is not None:
+            by_asset[t['asset']].append(t)
+    return {asset: {'trades': len(items),
+                    'cost_bps_per_side': mean(t['fee_assumed_bps'] + t['shortfall_bps'] / 2 for t in items),
+                    'fee_bps_per_side': mean(t.get('fee_bps_per_side') for t in items)}
+            for asset, items in sorted(by_asset.items())}
+
+
 def reconcile(root, seals, proof, verdict):
     """Every bot's reported executions, joined to the sealed forward records in `seals`
     ({sha256: {'track', 'issue', 'clock'}}). Sealed trades are model evidence; unsealed ones are counted apart."""
@@ -584,6 +598,7 @@ def reconcile_bot(root, name, seals, proof, verdict, errors):
             'sealed': summarize(sealed, proof, verdict),
             'unsealed': summarize([t for t in mine if t['link'] != 'sealed'], proof, verdict),
             'tracks': {track: summarize(items, proof, verdict) for track, items in sorted(by_track.items())},
+            'costs': measured_costs(sealed),
             'side_mismatches': sum(not t['side_matches'] for t in sealed),
             'unknown_seals': sum(t['link'] == 'unknown_seal' for t in mine)}
     keep = ('trade_id', 'account', 'venue', 'asset', 'side', 'status', 'link', 'track', 'opened_at', 'closed_at',

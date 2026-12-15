@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 import lab_alpaca
 import lab_execution as ex
@@ -197,6 +198,9 @@ class ExecutionLedgerTests(unittest.TestCase):
         self.assertAlmostEqual(sealed['entry_slippage_bps'], (100.0 / 99.95 - 1) * 1e4)
         self.assertAlmostEqual(sealed['shortfall_bps'], 80.0 - 50.0)
         self.assertEqual(sealed['fee_assumed_bps'], 25.0)
+        # The clock charged 25 a side and beat the account by 30: the account really paid 25 + 30 / 2 a side.
+        self.assertEqual(account['costs']['BTC']['trades'], 1)
+        self.assertAlmostEqual(account['costs']['BTC']['cost_bps_per_side'], 40.0)
         self.assertEqual(list(account['tracks']), ['m-123_h4'])
         self.assertAlmostEqual(sealed['latency_seconds'], 270.0)
 
@@ -239,6 +243,39 @@ class LabIntegrationTests(unittest.TestCase):
                 self.assertEqual(lab.main(['exec', 'report', '--ledger-dir', str(args.ledger_dir)] + common), 0)
             report = json.loads(out.getvalue())
             self.assertEqual(sorted(report['executions']['bots']), ['bot1', 'synthetic-demo-bot'])
+
+    def test_a_replay_takes_costs_from_enough_round_trips_and_never_gets_cheaper(self):
+        def cost(trades, measured_bps, fee_bps=None):
+            found = {'BTC': {'trades': trades, 'cost_bps_per_side': measured_bps, 'account': 'paper'}}
+            fee, record = lab.replay_cost({'asset': 'BTC', 'asset_class': 'crypto'},
+                                          argparse.Namespace(fee_bps=fee_bps, costs_from='bot1'), found)
+            return fee, record['source']
+
+        self.assertEqual(cost(lab.MIN_COST_TRADES - 1, 60.0), (25.0, 'default'))
+        self.assertEqual(cost(lab.MIN_COST_TRADES, 60.0), (60.0, 'measured'))
+        self.assertEqual(cost(lab.MIN_COST_TRADES, 10.0), (25.0, 'floor'))
+        self.assertEqual(cost(lab.MIN_COST_TRADES, 60.0, fee_bps=80.0), (80.0, 'floor'))
+
+    def test_eval_replays_at_the_cost_the_bot_paid(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            args = argparse.Namespace(runs_dir=root / 'lab_runs', ledger_dir=root / 'forward_ledger',
+                                      exec_dir=root / 'executions', costs_from='synthetic-demo-bot', fee_bps=None,
+                                      horizon=4, warmup_days=7, points=60, note='measured costs')
+            lab.seed_demo(args)
+            measured = lab.bot_costs(args)
+            # The demo bot pays a 25 bps fee and fills 4 then 6 bps worse than the clock: 30 a side.
+            self.assertEqual(measured['SIM']['trades'], 1)
+            self.assertAlmostEqual(measured['SIM']['cost_bps_per_side'], 30.0, delta=0.1)
+            model, digest = lab.model_file(lab.HERE / 'lab_trend_trade.py')
+            end = datetime(2025, 2, 1, tzinfo=timezone.utc)
+            with patch.object(lab, 'MIN_COST_TRADES', 1):
+                run = lab.save_run(args, model, digest, [lab.synthetic_payload(4)], end, 'Synthetic replay', measured)
+            self.assertEqual(run['costs']['SIM']['source'], 'measured')
+            fees = {r['trade']['fee_bps_per_side'] for r in run['assets']['SIM']['series'] if r.get('trade')}
+            self.assertEqual(fees, {run['costs']['SIM']['fee_bps_per_side']})
+            with self.assertRaisesRegex(ValueError, 'no reports from bot'):
+                lab.bot_costs(argparse.Namespace(**{**vars(args), 'costs_from': 'nobody'}))
 
 
 def alpaca_order(order_id, side, filled_qty, price, status='filled', client='', kind='market', created='2026-12-12T14:00:00.123456789Z',

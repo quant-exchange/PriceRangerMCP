@@ -144,8 +144,9 @@ A model may also return a trading rule beside its band, which the Lab seals and 
   take-profit in a bar where a limit filled after the open. Otherwise exit at the last bar's close.
   A fill holding any of the same hourly bars as an earlier-decided fill on that asset is not graded.
 - **Cost:** `net_bps = 10^4 × side × (exit/entry − 1) − 2 × fee_bps`. The cost per side is sealed
-  with the order: `--fee-bps`, else 25 for crypto and 2 for stocks and metals. Unfilled and `flat`
-  orders return 0.
+  with the order: `--fee-bps`, else 25 for crypto and 2 for stocks and metals. `eval --costs-from BOT`
+  replays an asset at what that bot's account really paid a side once it has 10 sealed round trips there,
+  never below that default. Unfilled and `flat` orders return 0.
 - `lab_trend_trade.py` is the worked example. Its notes must say what the trade assumes too.
 
 - **Replay:** for each traded test target the Lab calls the model with only earlier settled
