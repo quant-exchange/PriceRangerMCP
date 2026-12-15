@@ -32,10 +32,19 @@ code stays private on your machine.
 | **2. REST API** (`/api/band-receipts`) | 90 days of settled 1H & 4H band receipts (`anchor_close`, `band90_lo/hi`, `ewma90_lo/hi`, `realized_close`) plus every traded hourly bar's open, high, low, close and volume (`ohlcv`) for strict, leak-free walk-forward testing across 72 assets (US stocks, ETF, crypto, metals). | Member token (`PRICERANGER_TOKEN`) |
 | **3. MCP Server** (`https://priceranger.ai/mcp`) | 13 read-only Model Context Protocol tools streaming live `+1H..+4H` calibrated ranges, price ladders, touch/fill odds, and agent briefs directly into trading bots and AI agents. | Member token (`PRICERANGER_MCP_TOKEN`) |
 
-One personal token unlocks both the REST API and MCP. Nothing here places trades or exposes our private
-trading desk. The optional Alpaca sync reads your own account with your own keys (GET requests only) and never
-stores them. If you build your own trading bot with this guide, it is yours: see
-[Your Bot, Your Responsibility](#your-bot-your-responsibility).
+One personal token unlocks both the REST API and MCP.
+
+> [!IMPORTANT]
+> **What PriceRanger is, and is not.** We are here to help you develop intelligence: forecasting models you can
+> explain, test honestly and prove forward. Model Lab is a framework any bot can plug into, so the full feedback
+> loop runs against your models: replay, sealed forecast and order, what a real account did, and back to the model
+> ([The Full Feedback Loop](#the-full-feedback-loop-from-model-to-market-and-back)).
+>
+> **We have nothing to do with you trading a paper or live account.** We do not write, run or host your bot, place
+> or route its orders, hold keys that can trade, or advise on any trade. Model Lab only reads what your bot already
+> did, with your own keys (GET requests only, never stored) or from reports your bot writes. Nothing in this
+> repository places an order or exposes our private trading desk. See
+> [Your Bot, Your Responsibility](#your-bot-your-responsibility).
 
 ---
 
@@ -270,8 +279,90 @@ The forward clock settles a sealed trade on hourly bars; a real account fills it
 **Section 05** joins the two trade by trade for any bot you run yourself: whether both filled, entry slippage
 against the sealed limit, fees actual against sealed, and the shortfall between the clock's net and your
 account's. Model Lab only reads your account. The bot that places the orders is yours to build and run: see
+[The Full Feedback Loop](#the-full-feedback-loop-from-model-to-market-and-back),
 [Close the Loop](#5-close-the-loop-paper-and-live-accounts-alpaca-first-any-venue) and
 [Your Bot, Your Responsibility](#your-bot-your-responsibility).
+
+---
+
+## The Full Feedback Loop: From Model to Market and Back
+
+Model Lab exists to make your models smarter, and a model learns fastest from what really happened to it. The loop
+runs from your idea to a replay, to forecasts and orders sealed before the bar, to the result settled on the clock,
+to what a real account got when it traded those orders, and back to the next version of the model. Model Lab is the
+framework every step plugs into. The one step it never takes is the trade itself: that is your bot, on your account,
+and PriceRanger has nothing to do with it.
+
+```mermaid
+flowchart LR
+  subgraph LAB["Model Lab: on your machine, read-only toward any account"]
+    A["Build<br/>model and notes"] --> B["Replay<br/>eval on settled receipts"]
+    B --> C["Seal<br/>forecast and order, SHA-256, before the bar"]
+    C --> D["Prove<br/>settled by the clock, graded by day"]
+    F["Reconcile<br/>fills, slippage, fees, shortfall"] --> A
+  end
+  subgraph YOU["Yours alone: not PriceRanger"]
+    E["Your bot<br/>your account, your keys, your orders"]
+  end
+  C -. "sealed orders your bot may act on" .-> E
+  E -. "what happened: alpaca sync or exec ingest" .-> F
+```
+
+![The Your loop strip at the top of the Model Lab: six steps for one model track, from Connect to Trade, and the full loop on one line](docs/img/model_lab_loop.webp)
+
+*Shown with the demo's synthetic data and synthetic paper bot.*
+
+**On the dashboard.** The strip at the top of the Lab follows the model track picked in panel 04, on the current
+asset and horizon. A step lights up once its evidence exists: mint when it favours the model, red when it does
+not, amber while it waits on time or fills. A model that returns trades is judged on its trades, an interval model
+on its intervals. The first step without evidence shows the command that starts it.
+
+| Step | Lights up when | Starts with |
+|---|---|---|
+| **1 · Connect** | REST and MCP both answer for your token (the demo uses simulated data) | `connect` |
+| **2 · Build** | The model behind the track has at least one `eval` attempt | `eval --model your_model.py ...` |
+| **3 · Replay** | The latest attempt's development replay: `PASS`/`MISS` for a band, net per trade for a trade model | `eval` |
+| **4 · Seal** | Forecasts (and orders) are sealed in `forward_ledger/<track>/` before their deadline | `forward --watch` |
+| **5 · Prove** | Sealed issues have settled and are graded by UTC day against the attempt-adjusted bar | The clock settles each seal |
+| **6 · Trade** | An account order names one of the track's seals (`client_order_id` `pr-<seal>-entry`, or `seal` in a report) | Your bot, then `alpaca --bot NAME` or `exec ingest` |
+
+When all six have evidence, the strip reads as one line from seal to account: how many were sealed, settled and
+traded, the fill agreement, entry slippage, shortfall against the clock and net per trade.
+
+### How One Trade Is Reconciled
+
+Each account trade is joined to the sealed record its orders name, then compared with what the clock says that
+sealed order would have done:
+
+- **Evidence or not.** An order that names a seal this workspace holds is **sealed** and counts as model evidence.
+  Anything else is **unsealed**: an account result, never model evidence.
+- **Status.** `working` (the entry is resting), `unfilled` (the entry ended without a fill), `open` (the entry
+  filled and the exits are not done), `closed`, or `invalid` (the reports contradict each other, for example exits
+  larger than entries).
+- **Fill agreement.** Both filled, the clock filled and the venue missed, the venue filled and the clock did not,
+  neither filled, or the clock is still pending.
+- **Entry slippage.** The account's entry against the sealed limit (or the clock's fill), in basis points; positive
+  means the account paid more than the seal.
+- **Fees.** Actual fees a side against the cost sealed with the order. When a venue takes a crypto buy's fee in
+  coin, the coin it kept counts as that fee (see [Close the Loop](#5-close-the-loop-paper-and-live-accounts-alpaca-first-any-venue)).
+- **Implementation shortfall.** The clock's net minus the account's net: how much the real fills, fees and timing
+  cost (or saved) against the sealed record.
+- **Latency and the day-level test.** Time from seal to first fill, and the account's own net by day, held to the
+  same attempt-adjusted bar as the clock.
+
+Paper and live are kept apart, and reports are hash-chained, so a later edit or deletion shows (`exec verify`).
+
+### Who Does What
+
+| | PriceRanger and Model Lab | You |
+|---|---|---|
+| **Data** | Publishes the band, settled receipts and live MCP ranges | Decide what to use |
+| **Models** | The harness: replay, sealed forward clock, notes, day-level proof | Write and own your models; the code stays on your machine |
+| **Orders** | None. Model Lab never places, changes or cancels an order | Your bot, on your venue, with your keys |
+| **Accounts** | Reads what your bot did: your keys, GET requests only, never stored; or your bot's own reports | Open, fund and run your paper or live account |
+| **Decisions and risk** | No advice of any kind | Every trade, and every gain or loss |
+
+To plug a bot in, follow [Close the Loop](#5-close-the-loop-paper-and-live-accounts-alpaca-first-any-venue).
 
 ---
 
@@ -386,12 +477,9 @@ python priceranger_lab.py proof
 
 Full rules, leakage guardrails, and file schemas are documented in [`LLM_PROMPT.md`](LLM_PROMPT.md).
 
-**Your loop, at the top of the dashboard.** One strip follows the model track picked in panel 04 on the current asset and
-horizon through six steps: Connect, Build (attempts), Replay, Seal, Prove (settled forward days) and Trade (account orders
-that name their seal). A step lights up once its evidence exists: mint when it favours the model, red when it does not,
-amber while it waits on time or fills. A model that returns trades is judged on its trades, an interval model on its
-intervals. The first step without evidence shows the command that starts it, and once all six have evidence the strip
-reads as one line from seal to account: fill agreement, entry slippage, shortfall against the clock and net per trade.
+**Your loop, at the top of the dashboard.** One strip follows a model track through Connect, Build, Replay, Seal,
+Prove and Trade, and names the command for the next step: see
+[The Full Feedback Loop](#the-full-feedback-loop-from-model-to-market-and-back).
 
 ### 5. Close the Loop: Paper and Live Accounts (Alpaca First, Any Venue)
 
