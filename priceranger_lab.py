@@ -258,6 +258,8 @@ def evaluate(payload, model, end, points, warmup_days, fee_bps=None):
         if 'ohlcv' in payload:
             history.update(ohlcv_columns=list(payload['ohlcv_columns']),
                            ohlcv=[list(b) for b in ohlcv[:bisect.bisect_left(ohlcv_times, anchor_time)]])
+        # Decided when the anchor bar closes, as a forward seal is: an order trades the next h bars that open after it.
+        history['decided_at_utc'] = (anchor_time + HOUR).strftime(timer.FMT)
         pred = checked_predict(model, history, anchor, lo, hi, target)
         pl, ph = positive(pred['lo']), positive(pred['hi'])
         y = positive(r['realized_close'])
@@ -353,7 +355,12 @@ def pnl_proof(days):
 def trade_summary(trades, pending=0):
     """Settled trades (compact or sealed records) pooled: fills, hit rate, net return after costs and the market's
     own move over the same windows, so a long-only strategy in a rising market shows what it rode. A filled trade
-    that overlaps an earlier one on the same asset is left out."""
+    that overlaps an earlier one on the same asset is left out.
+
+    The mean gross splits exactly into three parts. Exposure: the fills' net side (long minus short share) times the
+    market's mean move over their windows, which a fixed long or short holding would also have earned. Timing: being
+    long when the market rose and short when it fell, beyond that (the covariance of side and move). Order rules:
+    what limit entries, take-profits and stops added or cost against holding each window open to close."""
     overlapping = sum(bool(t.get('overlaps')) for t in trades)
     trades = [t for t in trades if not t.get('overlaps')]
     orders = [t for t in trades if t['side'] != 'flat']
@@ -362,6 +369,15 @@ def trade_summary(trades, pending=0):
     for t in filled:
         days[t['entry_bar_utc'][:10]].append(t['net_bps'])
     fees = sorted({t['fee_bps_per_side'] for t in orders})
+    split = dict.fromkeys(('mean_gross_bps', 'exposure_bps', 'timing_bps', 'order_rules_bps'))
+    if filled:
+        sides = [1 if t['side'] == 'long' else -1 for t in filled]
+        drifts = [t['drift_bps'] for t in filled]
+        rode = statistics.fmean(s * d for s, d in zip(sides, drifts))
+        gross = statistics.fmean(t['net_bps'] + 2 * t['fee_bps_per_side'] for t in filled)
+        exposure = statistics.fmean(sides) * statistics.fmean(drifts)
+        split = {'mean_gross_bps': gross, 'exposure_bps': exposure, 'timing_bps': rode - exposure,
+                 'order_rules_bps': gross - rode}
     return {'orders': len(orders), 'flat': len(trades) - len(orders), 'filled': len(filled), 'pending': pending,
             'overlapping': overlapping,
             'win_pct': 100 * statistics.fmean(t['net_bps'] > 0 for t in filled) if filled else None,
@@ -369,7 +385,7 @@ def trade_summary(trades, pending=0):
             'total_net_pct': sum(t['net_bps'] for t in filled) / 100,
             'long_pct': 100 * statistics.fmean(t['side'] == 'long' for t in filled) if filled else None,
             'mean_drift_bps': statistics.fmean(t['drift_bps'] for t in filled) if filled else None,
-            'fee_bps_per_side': fees[0] if len(fees) == 1 else None, **pnl_proof(days)}
+            **split, 'fee_bps_per_side': fees[0] if len(fees) == 1 else None, **pnl_proof(days)}
 
 
 def attempt_bar(count):
@@ -470,12 +486,7 @@ def forward_tick(args, model, key, digest, token):
         live = timer.fetch_live_horizon_mcp(sym, token, args.horizon)
         status = 'no_live_band'
         if live:
-            # Match historical inputs: never pass an unfinished/revised anchor or a later target.
-            stamp = (live['target_utc'] - args.horizon * HOUR).strftime(timer.FMT)
-            ti = p['columns'].index('target_bar_utc')
-            p = {k: p[k] for k in ('asset', 'asset_class', 'columns', 'horizon_hours', 'bar_columns')} | {
-                'rows': [r for r in p['rows'] if r[ti] < stamp], 'bars': [b for b in p['bars'] if b[0] < stamp]
-            } | as_of(p, stamp)
+            # The timer hands the model the same as-of view as replay (timer.as_of_payload).
             status, _ = timer.issue_sealed_forecast(args.ledger_dir, key, checked, sym, p, live, horizon=args.horizon,
                                                     fee_bps=args.fee_bps)
         print(json.dumps({'model': key, 'sha256': digest, 'asset': sym, 'horizon': args.horizon,

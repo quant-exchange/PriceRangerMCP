@@ -459,6 +459,53 @@ class ModelLabTests(unittest.TestCase):
         self.assertEqual(marks, [False, False, False, True, False, False, True],
                          'flat and unfilled orders hold no bars; a later decision filled earlier is kept when disjoint')
 
+    def test_replay_and_forward_hand_a_model_the_same_as_of_view(self):
+        p = lab.synthetic_payload(4)
+        seen = []
+
+        class Probe:
+            @staticmethod
+            def predict_live(payload, anchor, lo, hi, target):
+                seen.append((target, payload))
+                return {'lo': lo, 'hi': hi}
+
+        lab.evaluate(p, Probe, datetime(2025, 1, 18, tzinfo=timezone.utc), 30, 7)
+        for target, payload in seen:
+            anchor = target - 4 * lab.HOUR
+            self.assertEqual(payload, timer.as_of_payload(p, anchor.strftime(timer.FMT),
+                                                          (anchor + lab.HOUR).strftime(timer.FMT)))
+        # Forward gets the whole fetched payload, later rows and bars included, and must cut it to the same view.
+        target, replayed = seen[-1]
+        a, _, price, _, low, high, *_ = next(r for r in p['rows'] if timer.parse_utc(r[1]) == target)
+        issued = timer.parse_utc(a) + lab.HOUR + timedelta(seconds=75)
+        seen.clear()
+        with tempfile.TemporaryDirectory() as tmp:
+            status, path = timer.issue_sealed_forecast(
+                Path(tmp), 'probe', Probe, 'SIM', p, {'target_utc': target, 'anchor': price, 'band_lo': low, 'band_hi': high},
+                now_utc=issued, horizon=4)
+            self.assertEqual(status, 'sealed')
+            live = seen[0][1]
+            self.assertEqual(live, dict(replayed, decided_at_utc=issued.strftime(timer.FMT)))
+            self.assertEqual(timer.verify_sealed(path)['inputs'],
+                             {'rows': len(live['rows']), 'bars': len(live['bars']), 'ohlcv': len(live['ohlcv'])})
+
+    def test_the_gross_splits_into_exposure_timing_and_order_rules(self):
+        def fill(side, drift, gross, day):
+            return {'side': side, 'filled': True, 'entry_bar_utc': f'2026-12-0{day} 14:00:00', 'drift_bps': drift,
+                    'net_bps': gross - 4.0, 'fee_bps_per_side': 2.0}
+
+        def split(trades):
+            s = lab.trade_summary(trades)
+            return [round(s[k], 9) for k in ('mean_gross_bps', 'exposure_bps', 'timing_bps', 'order_rules_bps')]
+
+        # Short every time in a falling market, held to the close: all of it is the market's move.
+        self.assertEqual(split([fill('short', -40, 40, 1), fill('short', -60, 60, 2)]), [50, 50, 0, 0])
+        # Long before rises and short before falls: none of it is exposure.
+        self.assertEqual(split([fill('long', 30, 30, 1), fill('short', -30, 30, 2)]), [30, 0, 30, 0])
+        # A take-profit that caps an 80 bps rise at 50 cost 30 against holding to the close.
+        self.assertEqual(split([fill('long', 80, 50, 1)]), [50, 80, 0, -30])
+        self.assertIsNone(lab.trade_summary([])['timing_bps'])
+
     def test_forward_fills_sealed_an_hour_apart_on_a_4h_clock_count_once(self):
         class Trader:
             @staticmethod

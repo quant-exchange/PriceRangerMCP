@@ -329,6 +329,23 @@ def ledger_key(model_name: str, horizon: int = 1) -> str:
     return model_name if int(horizon) == 1 else f'{model_name}_h{int(horizon)}'
 
 
+def as_of_payload(payload: dict, cutoff: str, decided_at: str | None = None) -> dict:
+    """What a model may see for the anchor bar that opens at `cutoff` (a UTC bar-start string): receipt rows whose
+    target is earlier, and close and OHLCV bars that opened earlier. `eval` and both forward runners hand a model this
+    same view, so the anchor's own (possibly revised) bar and anything later never reach it. `decided_at_utc`, when
+    given, is when the order is decided: it trades the first `horizon_hours` bars that open after it."""
+    ti = payload['columns'].index('target_bar_utc')
+    view = {k: payload[k] for k in ('asset', 'asset_class', 'columns', 'horizon_hours', 'bar_columns') if k in payload}
+    view['rows'] = [list(r) for r in payload.get('rows', []) if r[ti] < cutoff]
+    view['bars'] = [list(b) for b in payload.get('bars', []) if b[0] < cutoff]
+    if 'ohlcv' in payload:
+        view['ohlcv_columns'] = list(payload['ohlcv_columns'])
+        view['ohlcv'] = [list(b) for b in payload['ohlcv'] if b[0] < cutoff]
+    if decided_at is not None:
+        view['decided_at_utc'] = decided_at
+    return view
+
+
 def issue_sealed_forecast(
     ledger_dir: Path,
     model_name: str,
@@ -363,8 +380,9 @@ def issue_sealed_forecast(
         verify_sealed(path)
         return 'already_sealed', path
 
+    view = as_of_payload(receipts_payload, (target_utc - timedelta(hours=h)).strftime(FMT), now.strftime(FMT))
     pred = model_mod.predict_live(
-        receipts_payload,
+        view,
         live_h1['anchor'],
         live_h1['band_lo'],
         live_h1['band_hi'],
@@ -394,6 +412,8 @@ def issue_sealed_forecast(
         'multiplier': float(pred.get('multiplier', 1.0)),
         'backend': str(pred.get('backend', model_name)),
         'train_rows': int(pred.get('train_rows', 0)),
+        # What the harness handed the model, measured here; train_rows above is the model's own report.
+        'inputs': {'rows': len(view['rows']), 'bars': len(view['bars']), 'ohlcv': len(view.get('ohlcv') or [])},
     }
     if trade is not None:
         cost = default_fee_bps(receipts_payload.get('asset_class')) if fee_bps is None else float(fee_bps)
