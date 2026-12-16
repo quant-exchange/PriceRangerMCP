@@ -608,9 +608,10 @@ python priceranger_lab.py forward --model my_model.py --assets BTC,NVDA --horizo
   against the baseline overall and per asset, including the assets where it is behind.
 - **Tracks are kept apart.** A forward track against a library band is named `MODEL-<hash>@BAND`, and its seals
   record the band, so a result against one band is never read as a result against another.
-- **A library band follows the baseline by some minutes.** It builds on the published band, so it is sealed a
-  little into the hour. Until then `forward` reports `no_live_band` and tries again on its next tick. A band has
-  receipts only from the hour its own clock started.
+- **A library band follows the baseline.** It builds on the published band, so it is sealed after it: usually 5
+  to 10 minutes into the hour for crypto and about 25 for stocks, and it reaches the API a few minutes later.
+  Until then `forward` reports `no_live_band` and tries again on its next tick. A band has receipts only from the
+  hour its own clock started.
 
 Library bands come with an invitation, like the live receipts. The offline demo (`serve --demo`) shows the idea on
 synthetic data: one attempt in the 4H timeline is graded against a synthetic tighter band.
