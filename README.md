@@ -586,6 +586,35 @@ Alpaca or any other venue and feed its results back here. That bot is yours:
 - **As is.** The code is provided under the [MIT License](LICENSE), without warranty of any kind, and its authors
   and copyright holders are not liable for any claim, damages or other liability arising from its use.
 
+### 6. Build Against a Better Band (the Band Library)
+
+The published band is the **baseline**: the record every model is graded against, and the default everywhere.
+PriceRanger also hosts other bands beside it, each run on PriceRanger's infrastructure and sealed by its own forward
+clock every hour. That is the **band library**. Once your model beats the baseline, a library band is the next
+band to beat, and you can build and seal against it without running anything yourself.
+
+```bash
+curl -H "Authorization: Bearer $PRICERANGER_TOKEN" https://priceranger.ai/api/band-library      # the bands and their proof
+python priceranger_lab.py eval    --model my_model.py --assets BTC,NVDA --horizon 1 --end 2026-12-16 --band pulse_qr
+python priceranger_lab.py forward --model my_model.py --assets BTC,NVDA --horizon 1 --band pulse_qr --watch
+```
+
+- **`--band ID` changes the band to beat, nothing else.** Your `predict_live` receives that band as
+  `live_band_lo`/`live_band_hi`, and in the receipts it fills `band90_lo`/`band90_hi`. The baseline for the same
+  target stays in `baseline90_lo`/`baseline90_hi`, and `receipts_payload['band']` names the band. Scores, coverage,
+  the day-level proof and the attempt-adjusted bar work exactly as against the baseline.
+- **Each band shows its own record.** `/api/band-library` lists every band with its tier (`premium`: its sealed
+  record beats the baseline; `candidate`: still being graded), the horizons it offers, and its day-level result
+  against the baseline overall and per asset, including the assets where it is behind.
+- **Tracks are kept apart.** A forward track against a library band is named `MODEL-<hash>@BAND`, and its seals
+  record the band, so a result against one band is never read as a result against another.
+- **A library band follows the baseline by some minutes.** It builds on the published band, so it is sealed a
+  little into the hour. Until then `forward` reports `no_live_band` and tries again on its next tick. A band has
+  receipts only from the hour its own clock started.
+
+Library bands come with an invitation, like the live receipts. The offline demo (`serve --demo`) shows the idea on
+synthetic data: one attempt in the 4H timeline is graded against a synthetic tighter band.
+
 ---
 
 # Part 2: Agentic Development Power for Trading Bots & More (MCP & Advanced Clients)

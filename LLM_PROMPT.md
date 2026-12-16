@@ -158,6 +158,11 @@ A model may also return a trading rule beside its band, which the Lab seals and 
   the harness-measured `inputs` beside the model's own `train_rows`. The first
   14 calendar days are warm-up; 4H targets are non-overlapping **per asset**. `--points` limits
   the last eligible targets per asset (use a small number first for models that refit on every call).
+- **Band library:** the published band is the baseline and the default. `--band ID` (on `eval` and
+  `forward`) builds against a band PriceRanger hosts beside it instead: `live_band_lo`/`live_band_hi` and
+  the receipts' `band90_lo`/`band90_hi` are then that band, the baseline is in `baseline90_lo`/
+  `baseline90_hi`, and `receipts_payload['band']` names it. Write the model so it reads the band it is
+  given; never assume which one it is.
 - **Score:** lower 90% Winkler interval score (% of the published anchor) is better.
   `vs_band_pct = 100 × (1 − sum(candidate scores) / sum(published scores))`. Coverage is the
   fraction of closes inside the interval. A historical PASS requires *both* positive skill and

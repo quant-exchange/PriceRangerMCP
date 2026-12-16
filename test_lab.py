@@ -223,7 +223,9 @@ class ModelLabTests(unittest.TestCase):
             lab.seed_demo(args)
             feed.refresh()
             state = json.loads(feed.body)
-            self.assertEqual(len(state['runs']), 6)
+            self.assertEqual(len(state['runs']), 7)
+            self.assertEqual([r.get('band') for r in state['runs'] if r['horizon'] == 4], ['sim_tight', None, None, None],
+                             'one attempt is graded against a library band; the baseline is the default')
             self.assertEqual(state['errors'], [])
             self.assertEqual([(c['graded'], c['settled']) for c in state['clocks']], [(1, 1), (1, 1)])
             old_revision = feed.revision
@@ -506,6 +508,94 @@ class ModelLabTests(unittest.TestCase):
         self.assertEqual(split([fill('long', 80, 50, 1)]), [50, 80, 0, -30])
         self.assertIsNone(lab.trade_summary([])['timing_bps'])
 
+    def test_a_model_is_replayed_and_sealed_against_a_library_band_on_its_own_track(self):
+        class Narrow:
+            __name__ = 'narrow'
+
+            @staticmethod
+            def predict_live(payload, anchor, lo, hi, target):
+                assert payload['band']['id'] == 'sim_tight' and 'baseline90_lo' in payload['columns']
+                return {'lo': anchor * (lo / anchor) ** 0.9, 'hi': anchor * (hi / anchor) ** 0.9}
+
+        base = lab.synthetic_payload(1)
+        library = lab.library_payload(base, lab.DEMO_BAND)
+        a, t, price, _, low, high, *_ = library['rows'][-3]
+        self.assertLess(high - low, base['rows'][-3][5] - base['rows'][-3][4], 'the library band is the tighter one')
+        asked = []
+
+        def fetch(sym, token, base_url=None, horizon=1, band=None):
+            asked.append(band)
+            return library if band else base
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            args = argparse.Namespace(runs_dir=root / 'runs', ledger_dir=root / 'clock', assets=['SIM'], horizon=1,
+                                      band='sim_tight', fee_bps=None, points=30, warmup_days=7, note='')
+            live = {'horizon': 1, 'target_utc': timer.parse_utc(t), 'anchor': price, 'band_lo': low, 'band_hi': high,
+                    'band': 'sim_tight'}
+            key = 'narrow-0123456789ab@sim_tight'
+            with patch.object(timer, 'fetch_receipts', fetch), patch('sys.stdout'), \
+                    patch.object(timer, 'fetch_live_horizon_mcp', side_effect=AssertionError('the baseline live band')), \
+                    patch.object(timer, 'utc_now', return_value=timer.parse_utc(a) + lab.HOUR + timedelta(seconds=75)), \
+                    patch.object(timer, 'fetch_live_band', return_value=live) as live_band:
+                lab.forward_tick(args, Narrow, key, 'digest', 'token')
+                live_band.assert_called_once_with('SIM', 'token', 'sim_tight', 1)
+                self.assertEqual(asked, ['sim_tight', None], 'the band to build on, then the baseline to settle with')
+                issue = timer.verify_sealed(root / 'clock' / key / 'issues' / 'SIM' / f'{timer.parse_utc(t):%Y%m%dT%H}.json')
+                self.assertEqual((issue['band'], issue['published_band']), ('sim_tight', [low, high]))
+                with patch.object(timer, 'utc_now', return_value=datetime(2025, 2, 1, tzinfo=timezone.utc)), \
+                        patch.object(timer, 'fetch_live_band', return_value=None):
+                    lab.forward_tick(args, Narrow, key, 'digest', 'token')
+            state = lab.snapshot(args.runs_dir, args.ledger_dir, lab.inventory(args.runs_dir, args.ledger_dir))
+            self.assertEqual(state['errors'], [])
+            self.assertEqual((state['tracks'][key]['band'], state['tracks'][key]['graded'], state['clocks'][0]['band']),
+                             ('sim_tight', 1, 'sim_tight'))
+            # Replay against the same band records it on the run; a baseline answer to a band request is refused.
+            run = lab.save_run(args, Narrow, 'd' * 64, [library], datetime(2025, 2, 1, tzinfo=timezone.utc), 'Synthetic replay')
+            self.assertEqual(run['band'], 'sim_tight')
+            with patch.object(timer, 'fetch_receipts', return_value=base), self.assertRaisesRegex(ValueError, "not for band 'sim_tight'"):
+                lab.receipts('SIM', 1, 'token', 'sim_tight')
+
+    def test_band_requests_name_the_band_and_a_band_not_yet_sealed_is_no_live_band(self):
+        self.assertEqual([timer.band_id(v) for v in ('', 'baseline', 'pulse_qr', None)], [None, None, 'pulse_qr', None])
+        for bad in ('Pulse QR', '../pulse_qr', 'x', 'band&horizon=4'):
+            with self.assertRaises(argparse.ArgumentTypeError):
+                timer.band_id(bad)
+        urls = []
+
+        class Reply:
+            def __init__(self, body):
+                self.body = body
+
+            def read(self):
+                return json.dumps(self.body).encode()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        row = {'band': {'id': 'pulse_qr'}, 'target_bar_utc': '2026-12-16 00:00:00', 'anchor': 100.0, 'band_lo': 99.0,
+               'band_hi': 101.0, 'issued_at_utc': '2026-12-16T00:22:36+00:00'}
+
+        def urlopen(request, timeout=None):
+            urls.append(request.full_url)
+            if 'ETH' in request.full_url:
+                raise HTTPError(request.full_url, 404, 'Not Found', {}, None)
+            return Reply(dict(row, band={'id': 'other'}) if 'XRP' in request.full_url else row)
+
+        with patch.object(timer.urllib.request, 'urlopen', urlopen):
+            timer.fetch_receipts('btc', 'token', 'https://x')
+            timer.fetch_receipts('BTC', 'token', 'https://x', horizon=4, band='pulse_qr')
+            live = timer.fetch_live_band('btc', 'token', 'pulse_qr', base_url='https://x')
+            self.assertIsNone(timer.fetch_live_band('ETH', 'token', 'pulse_qr', base_url='https://x'), 'not sealed yet')
+            self.assertIsNone(timer.fetch_live_band('XRP', 'token', 'pulse_qr', base_url='https://x'), 'another band')
+        self.assertEqual(urls[:3], ['https://x/api/band-receipts/BTC', 'https://x/api/band-receipts/BTC?horizon=4&band=pulse_qr',
+                                    'https://x/api/band-live/BTC?band=pulse_qr&horizon=1'])
+        self.assertEqual((live['target_utc'], live['anchor'], live['band_lo'], live['band_hi'], live['band']),
+                         (datetime(2026, 12, 16, tzinfo=timezone.utc), 100.0, 99.0, 101.0, 'pulse_qr'))
+
     def test_runs_saved_before_the_split_get_it_on_load_without_another_eval(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -575,8 +665,8 @@ class ModelLabTests(unittest.TestCase):
             args = argparse.Namespace(runs_dir=root / 'runs', ledger_dir=root / 'clock')
             lab.seed_demo(args)
             state = lab.snapshot(args.runs_dir, args.ledger_dir, lab.inventory(args.runs_dir, args.ledger_dir))
-            self.assertEqual(state['attempts']['count'], 6, 'every eval run counts; tracks of evaluated models do not')
-            self.assertAlmostEqual(state['attempts']['bar_t'], lab.attempt_bar(6))
+            self.assertEqual(state['attempts']['count'], 7, 'every eval run counts; tracks of evaluated models do not')
+            self.assertAlmostEqual(state['attempts']['bar_t'], lab.attempt_bar(7))
             with patch('sys.stdout') as out:
                 self.assertEqual(lab.main(['proof', '--runs-dir', str(args.runs_dir), '--ledger-dir', str(args.ledger_dir)]), 0)
             printed = json.loads(''.join(call.args[0] for call in out.write.call_args_list))

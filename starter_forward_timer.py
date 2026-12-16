@@ -33,6 +33,7 @@ import importlib.util
 import json
 import math
 import os
+import re
 import statistics
 import sys
 import time
@@ -44,6 +45,8 @@ from pathlib import Path
 API_URL = os.environ.get('PRICERANGER_API_URL', 'https://priceranger.ai').rstrip('/')
 MCP_URL = os.environ.get('PRICERANGER_MCP_URL', 'https://priceranger.ai/mcp')
 TOKEN_ENV_VARS = ('PRICERANGER_TOKEN', 'PRICERANGER_API_TOKEN', 'PRICERANGER_MCP_TOKEN')
+BASELINE_BAND = 'baseline'     # the published band; every other id is a band from /api/band-library
+BAND_ID = re.compile(r'[a-z][a-z0-9_]{1,31}')
 FMT = '%Y-%m-%d %H:%M:%S'
 ALPHA = 0.10
 CUTOFF_BUFFER_SECONDS = 60
@@ -203,9 +206,22 @@ def load_model_module(model_arg: str):
     return path.stem, mod
 
 
-def fetch_receipts(asset: str, token: str, base_url: str = API_URL, horizon: int = 1) -> dict:
-    suffix = '' if int(horizon) == 1 else f'?horizon={int(horizon)}'
-    url = f'{base_url}/api/band-receipts/{asset.upper()}{suffix}'
+def band_id(value: str | None) -> str | None:
+    """A band from PriceRanger's library to grade against, or None for the published baseline (the default)."""
+    value = (value or '').strip()
+    if value in ('', BASELINE_BAND):
+        return None
+    if not BAND_ID.fullmatch(value):
+        raise argparse.ArgumentTypeError('Expected a band id from /api/band-library, e.g. pulse_qr')
+    return value
+
+
+def fetch_receipts(asset: str, token: str, base_url: str = API_URL, horizon: int = 1, band: str | None = None) -> dict:
+    """The asset's receipts. With `band`, that library band is the band to beat (band90_lo/band90_hi) and the
+    baseline moves to baseline90_lo/baseline90_hi; only targets the band sealed are returned."""
+    query = '&'.join(part for part in ('' if int(horizon) == 1 else f'horizon={int(horizon)}',
+                                       f'band={band}' if band else '') if part)
+    url = f'{base_url}/api/band-receipts/{asset.upper()}' + (f'?{query}' if query else '')
     req = urllib.request.Request(
         url,
         headers={
@@ -325,6 +341,26 @@ def fetch_live_h1_mcp(asset: str, token: str, mcp_url: str = MCP_URL) -> dict | 
     return fetch_live_horizon_mcp(asset, token, horizon=1, mcp_url=mcp_url)
 
 
+def fetch_live_band(asset: str, token: str, band: str, horizon: int = 1, base_url: str = API_URL) -> dict | None:
+    """A library band's sealed row for the hour in progress (GET /api/band-live): what a forward seal against that
+    band is graded on. None until the band has been sealed for this hour; it follows the baseline by some minutes."""
+    url = f'{base_url}/api/band-live/{asset.upper()}?band={band}&horizon={int(horizon)}'
+    req = urllib.request.Request(url, headers={'Accept': 'application/json', 'Authorization': f'Bearer {token}',
+                                               'User-Agent': 'priceranger-forward-timer/1'})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            row = json.loads(resp.read().decode())
+    except urllib.error.HTTPError as err:
+        if err.code == 404:
+            return None
+        raise SystemExit(f'GET {url} returned HTTP {err.code}: {err.read().decode(errors="replace")[:300]}') from None
+    anchor, lo, hi = (float(row.get(key) or 0.0) for key in ('anchor', 'band_lo', 'band_hi'))
+    if (row.get('band') or {}).get('id') != band or not (row.get('target_bar_utc') and 0.0 < lo < anchor < hi):
+        return None
+    return {'horizon': int(horizon), 'target_utc': parse_utc(row['target_bar_utc']), 'anchor': anchor,
+            'band_lo': lo, 'band_hi': hi, 'made_at': row.get('issued_at_utc'), 'band': band}
+
+
 def ledger_key(model_name: str, horizon: int = 1) -> str:
     return model_name if int(horizon) == 1 else f'{model_name}_h{int(horizon)}'
 
@@ -335,7 +371,7 @@ def as_of_payload(payload: dict, cutoff: str, decided_at: str | None = None) -> 
     same view, so the anchor's own (possibly revised) bar and anything later never reach it. `decided_at_utc`, when
     given, is when the order is decided: it trades the first `horizon_hours` bars that open after it."""
     ti = payload['columns'].index('target_bar_utc')
-    view = {k: payload[k] for k in ('asset', 'asset_class', 'columns', 'horizon_hours', 'bar_columns') if k in payload}
+    view = {k: payload[k] for k in ('asset', 'asset_class', 'columns', 'horizon_hours', 'bar_columns', 'band') if k in payload}
     view['rows'] = [list(r) for r in payload.get('rows', []) if r[ti] < cutoff]
     view['bars'] = [list(b) for b in payload.get('bars', []) if b[0] < cutoff]
     if 'ohlcv' in payload:
@@ -415,6 +451,9 @@ def issue_sealed_forecast(
         # What the harness handed the model, measured here; train_rows above is the model's own report.
         'inputs': {'rows': len(view['rows']), 'bars': len(view['bars']), 'ohlcv': len(view.get('ohlcv') or [])},
     }
+    if live_h1.get('band'):
+        # `published_band` is then that library band, not the baseline. Baseline seals carry no `band`.
+        record['band'] = str(live_h1['band'])
     if trade is not None:
         cost = default_fee_bps(receipts_payload.get('asset_class')) if fee_bps is None else float(fee_bps)
         if not math.isfinite(cost) or cost < 0:
@@ -568,8 +607,10 @@ def run_cycle(args, model_name: str, model_mod, assets: list[str], token: str) -
     h = int(args.horizon)
     print(f"\n[{utc_now().strftime('%Y-%m-%d %H:%M:%S UTC')}] Running {h}h forward-clock tick for {', '.join(assets)}")
     for sym in assets:
-        receipts = fetch_receipts(sym, token, base_url=args.api_url, horizon=h)
-        live = fetch_live_horizon_mcp(sym, token, horizon=h, mcp_url=args.mcp_url)
+        band = getattr(args, 'band', None)
+        receipts = fetch_receipts(sym, token, base_url=args.api_url, horizon=h, band=band)
+        live = (fetch_live_band(sym, token, band, horizon=h, base_url=args.api_url) if band
+                else fetch_live_horizon_mcp(sym, token, horizon=h, mcp_url=args.mcp_url))
         if live is None:
             print(f'  {sym}: live +{h}h band unavailable (outside session hours or near close)')
         else:
@@ -577,7 +618,9 @@ def run_cycle(args, model_name: str, model_mod, assets: list[str], token: str) -
                                                  fee_bps=getattr(args, 'fee_bps', None))
             target_s = live['target_utc'].strftime('%Y-%m-%d %H:00Z')
             print(f'  {sym} {target_s} (+{h}h): {status}' + (f' ({path.name})' if path else ''))
-        newly = settle_ledger(args.ledger_dir, model_name, sym, receipts, horizon=h)
+        # Settled closes do not depend on the band, and a library band has no row for a target it did not seal.
+        settled_rows = fetch_receipts(sym, token, base_url=args.api_url, horizon=h) if band else receipts
+        newly = settle_ledger(args.ledger_dir, model_name, sym, settled_rows, horizon=h)
         if newly:
             print(f'  {sym}: settled {newly} sealed +{h}h forecast(s)')
     print_scorecard(args.ledger_dir, model_name, assets, horizon=h)
@@ -593,6 +636,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--interval-minutes', type=int, default=15, help='Polling cadence in --watch mode')
     parser.add_argument('--fee-bps', type=float, help='Cost per side for trades your model returns (default: 25 '
                         'for crypto, 2 otherwise); sealed with each trade')
+    parser.add_argument('--band', type=band_id, help='Grade against a band from /api/band-library instead of the '
+                        'published baseline, e.g. pulse_qr; its forward track is kept apart as MODEL@BAND')
     parser.add_argument('--token', help='Personal PriceRanger token (prefer PRICERANGER_TOKEN env var)')
     parser.add_argument('--api-url', default=API_URL)
     parser.add_argument('--mcp-url', default=MCP_URL)
@@ -600,6 +645,8 @@ def main(argv: list[str] | None = None) -> int:
 
     token = resolve_token(args.token)
     model_name, model_mod = load_model_module(args.model)
+    if args.band:
+        model_name = f'{model_name}@{args.band}'
     assets = [a.strip().upper() for a in args.assets.split(',') if a.strip()]
 
     while True:
