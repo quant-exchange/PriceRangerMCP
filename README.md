@@ -604,8 +604,11 @@ python priceranger_lab.py forward --model my_model.py --assets BTC,NVDA --horizo
   target stays in `baseline90_lo`/`baseline90_hi`, and `receipts_payload['band']` names the band. Scores, coverage,
   the day-level proof and the attempt-adjusted bar work exactly as against the baseline.
 - **Each band shows its own record.** `/api/band-library` lists every band with its tier (`premium`: its sealed
-  record beats the baseline; `candidate`: still being graded), the horizons it offers, and its day-level result
-  against the baseline overall and per asset, including the assets where it is behind.
+  record beats the baseline, `beta` while that record is young; `candidate`: still being graded; `pack`: its lead
+  has faded, and it keeps sealing and stays available), the horizons it offers, and its day-level result against
+  the baseline overall, over the last 7 days and per asset, including the assets where it is behind.
+- **One flag flips between them.** Leave `--band` off and the same model is graded against the baseline again; the
+  same token serves both.
 - **Tracks are kept apart.** A forward track against a library band is named `MODEL-<hash>@BAND`, and its seals
   record the band, so a result against one band is never read as a result against another.
 - **A library band follows the baseline.** It builds on the published band, so it is sealed after it: usually 5
