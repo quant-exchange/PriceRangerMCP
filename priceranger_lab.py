@@ -163,10 +163,13 @@ def read_index(token, horizon):
         return [s['asset'] for s in json.load(resp)['assets']]
 
 
-def receipts(sym, horizon, token):
-    p = timer.fetch_receipts(sym, token, horizon=horizon)
+def receipts(sym, horizon, token, band=None):
+    p = timer.fetch_receipts(sym, token, horizon=horizon, band=band)
     if p.get('asset') != sym or p.get('horizon_hours') != horizon:
         raise ValueError(f'Receipts for {sym} did not match the requested asset/horizon')
+    # A server that ignored ?band= would answer with the baseline: never grade against the wrong band unawares.
+    if band and (p.get('band') or {}).get('id') != band:
+        raise ValueError(f'Receipts for {sym} are not for band {band!r}')
     return p
 
 
@@ -254,7 +257,7 @@ def evaluate(payload, model, end, points, warmup_days, fee_bps=None):
         # revised close too: the issued anchor price is the separate argument.
         n = bisect.bisect_left(row_times, anchor_time)
         m = bisect.bisect_left(bar_times, anchor_time)
-        history = {k: payload[k] for k in ('asset', 'asset_class', 'horizon_hours')}
+        history = {k: payload[k] for k in ('asset', 'asset_class', 'horizon_hours', 'band') if k in payload}
         history.update(columns=list(cols), rows=[v.copy() for v in rows[:n]],
                        bar_columns=['bar_utc', 'close'], bars=[list(b) for b in bars[:m]])
         if 'ohlcv' in payload:
@@ -472,7 +475,9 @@ def save_run(args, model, digest, payloads, end, source, measured=None):
            'source': source, 'model': model.__name__, 'model_sha256': digest, 'note': args.note,
            'horizon': args.horizon, 'end_exclusive': end.isoformat(), 'warmup_days': args.warmup_days,
            'points_per_asset': args.points, 'summary': summary(all_rows), 'assets': by_asset,
-           **({'costs': costs} if measured is not None else {})}
+           **({'costs': costs} if measured is not None else {}),
+           # Graded against this library band instead of the published baseline.
+           **({'band': args.band} if getattr(args, 'band', None) else {})}
     # A CLI publishes one complete JSONL event only after all assets were evaluated.
     append_json(args.runs_dir / 'history.jsonl', run)
     event(args, 'eval.completed', f'{model.__name__}: {len(all_rows)} paired targets graded.', run_id=run['id'])
@@ -485,9 +490,10 @@ def eval_live(args):
     measured = bot_costs(args) if args.costs_from else None
     token = timer.resolve_token()
     end = datetime.fromisoformat(args.end).replace(tzinfo=timezone.utc)
-    event(args, 'eval.started', f'Replaying {model.__name__} · {args.horizon}H · {", ".join(args.assets)}.',
+    against = f' · against band {args.band}' if args.band else ''
+    event(args, 'eval.started', f'Replaying {model.__name__} · {args.horizon}H · {", ".join(args.assets)}{against}.',
           model_sha256=digest)
-    payloads = [receipts(s, args.horizon, token) for s in args.assets]
+    payloads = [receipts(s, args.horizon, token, args.band) for s in args.assets]
     run = save_run(args, model, digest, payloads, end, 'REST development replay', measured)
     # Scores only: the per-row series and diagnostics are in lab_runs/history.jsonl and the Lab.
     print(json.dumps({k: v for k, v in run.items() if k != 'assets'} | {
@@ -497,10 +503,14 @@ def eval_live(args):
 
 def forward_tick(args, model, key, digest, token):
     checked = types.SimpleNamespace(predict_live=lambda *inputs: checked_predict(model, *inputs))
+    band = getattr(args, 'band', None)
     for sym in args.assets:
-        p = receipts(sym, args.horizon, token)
-        settled = timer.settle_ledger(args.ledger_dir, key, sym, p, horizon=args.horizon)
-        live = timer.fetch_live_horizon_mcp(sym, token, args.horizon)
+        p = receipts(sym, args.horizon, token, band)
+        # Settled closes do not depend on the band, and a library band has no row for a target it did not seal.
+        settled = timer.settle_ledger(args.ledger_dir, key, sym, receipts(sym, args.horizon, token) if band else p,
+                                      horizon=args.horizon)
+        live = (timer.fetch_live_band(sym, token, band, args.horizon) if band
+                else timer.fetch_live_horizon_mcp(sym, token, args.horizon))
         status = 'no_live_band'
         if live:
             # The timer hands the model the same as-of view as replay (timer.as_of_payload).
@@ -515,7 +525,8 @@ def forward_tick(args, model, key, digest, token):
 def forward(args):
     model, digest = model_file(args.model)
     warn_notes(attach_notes(args, args.model, model, digest))
-    key = f'{model.__name__}-{digest[:12]}'
+    # A track against a library band is kept apart from the same model's track against the baseline.
+    key = f'{model.__name__}-{digest[:12]}' + (f'@{args.band}' if args.band else '')
     token = timer.resolve_token()
     private_dir(args.ledger_dir)
     while True:
@@ -689,7 +700,7 @@ def snapshot(runs, ledger, files, demo=False, executions=None):
         grouped[key[:2]].append((issue, s, t))
         seals[issue['sha256']] = {'track': key[0], 'issue': issue, 'clock': t}
     pooled = defaultdict(lambda: {'assets': 0, 'graded': [], 'days': defaultdict(lambda: [0.0, 0.0]), 'trades': [],
-                                  'orders': 0, 'unsettled': 0})
+                                  'orders': 0, 'unsettled': 0, 'against': {}})
     for (namespace, asset), pairs in sorted(grouped.items()):
         pairs.sort(key=lambda pair: pair[0]['target_time_utc'])
         recent, last, graded = [], None, []
@@ -703,6 +714,9 @@ def snapshot(runs, ledger, files, demo=False, executions=None):
         trades = exposure_filter([t for _, _, t in pairs if t])
         b = sum(s['band_score'] for s in graded)
         track = pooled[namespace]
+        # The library band this track is sealed against; absent for the published baseline.
+        against = {'band': pairs[-1][0]['band']} if pairs[-1][0].get('band') else {}
+        track['against'] = against
         track['assets'] += 1
         track['graded'].extend(graded)
         track['trades'].extend(trades)
@@ -722,7 +736,7 @@ def snapshot(runs, ledger, files, demo=False, executions=None):
                                 'settled': sum(s is not None for _, s, _ in pairs), 'graded': len(graded),
                                 'vs_band_pct': 100 * (1 - sum(s['model_score'] for s in graded) / b) if b else None,
                                 'coverage_pct': 100 * statistics.fmean(s['model_covered'] for s in graded) if graded else None,
-                                'recent': recent})
+                                'recent': recent, **against})
     tried = {f"{r['model']}-{r['model_sha256'][:12]}" for r in state['runs'] if 'model_sha256' in r}
     count = len(state['runs']) + len({re.sub(r'_h\d+$', '', ns) for ns in pooled} - tried)
     bar = attempt_bar(count)
@@ -734,7 +748,7 @@ def snapshot(runs, ledger, files, demo=False, executions=None):
             'assets': track['assets'], 'graded': len(graded),
             'vs_band_pct': 100 * (1 - sum(s['model_score'] for s in graded) / band) if band else None,
             'coverage_pct': 100 * statistics.fmean(s['model_covered'] for s in graded) if graded else None,
-            **proof, 'verdict': verdict(proof['t'], proof['days'], bar)}
+            **proof, 'verdict': verdict(proof['t'], proof['days'], bar), **track['against']}
         if track['orders']:
             strategy = trade_summary(track['trades'], pending=track['unsettled'])
             strategy['verdict'] = verdict(strategy['t'], strategy['days'], bar)
@@ -931,10 +945,31 @@ DEMO_MODELS = [('lab_volatility.py', 'Recent volatility'), ('lab_quantile.py', '
                ('lab_trend_trade.py', 'Range band + trend trade')]
 
 
+def library_payload(payload, band, shrink=0.85):
+    """The demo's stand-in for GET /api/band-receipts/<ASSET>?band=<id>: the same receipts with a band `shrink` times
+    as wide as the band to beat, and the baseline kept in two extra columns. Synthetic, like everything in the demo."""
+    cols = payload['columns']
+    a, lo, hi = (cols.index(k) for k in ('anchor_close', 'band90_lo', 'band90_hi'))
+    rows = []
+    for row in payload['rows']:
+        half = shrink * math.log(row[hi] / row[lo]) / 2
+        rows.append(row[:lo] + [row[a] * math.exp(-half), row[a] * math.exp(half)] + row[hi + 1:] + [row[lo], row[hi]])
+    return dict(payload, band=band, columns=cols + ['baseline90_lo', 'baseline90_hi'], rows=rows)
+
+
+DEMO_BAND = {'id': 'sim_tight', 'name': 'Tighter band (synthetic)', 'tier': 'candidate'}
+
+
 def seed_demo(args):
     end = datetime(2025, 2, 1, tzinfo=timezone.utc)
     for h in (1, 4):
         p = synthetic_payload(h)
+        if h == 4:
+            # One attempt against a library band instead of the baseline, before the others so they stay on top.
+            model, digest = model_file(HERE / DEMO_MODELS[0][0])
+            options = argparse.Namespace(horizon=h, warmup_days=7, points=60, runs_dir=args.runs_dir, band=DEMO_BAND['id'],
+                                         note=f'{DEMO_MODELS[0][1]}, against a tighter library band')
+            save_run(options, model, digest, [library_payload(p, DEMO_BAND)], end, 'Synthetic replay')
         for filename, note in DEMO_MODELS:
             model, digest = model_file(HERE / filename)
             attach_notes(args, HERE / filename, model, digest)
@@ -1047,6 +1082,9 @@ def main(argv=None):
             p.add_argument('--assets', type=symbols, default=['BTC'])
             p.add_argument('--horizon', type=int, choices=(1, 4), default=4)
         if name in ('eval', 'forward'):
+            p.add_argument('--band', type=timer.band_id, help='Build against a band from PriceRanger\'s library '
+                           '(GET /api/band-library) instead of the published baseline, e.g. pulse_qr. Its band '
+                           'is the one to beat; a forward track against it is kept apart as MODEL@BAND')
             p.add_argument('--fee-bps', type=float, help='Cost per side for trades the model returns (default: 25 '
                            'for crypto, 2 otherwise); sealed with each forward trade')
         if name == 'eval':
