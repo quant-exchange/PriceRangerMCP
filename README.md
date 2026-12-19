@@ -1,6 +1,6 @@
 <img width="1944" height="432" alt="PriceRangerAI MCP" src="https://github.com/user-attachments/assets/1fcc8976-219b-47f0-8d53-c28d76a65761" />
 
-[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/quant-exchange/PriceRangerMCP/badge)](https://scorecard.dev/viewer/?uri=github.com/quant-exchange/PriceRangerMCP)
+[![OpenSSF Scorecard](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fapi.scorecard.dev%2Fprojects%2Fgithub.com%2Fquant-exchange%2FPriceRangerMCP%3Fformat%3Djson&query=%24.score&label=OpenSSF%20Scorecard&suffix=%2F10&color=blue)](https://api.scorecard.dev/projects/github.com/quant-exchange/PriceRangerMCP?format=json)
 [![CodeQL](https://github.com/quant-exchange/PriceRangerMCP/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/quant-exchange/PriceRangerMCP/actions/workflows/codeql.yml)
 [![Dependency audit](https://github.com/quant-exchange/PriceRangerMCP/actions/workflows/dependency-audit.yml/badge.svg?branch=main)](https://github.com/quant-exchange/PriceRangerMCP/actions/workflows/dependency-audit.yml)
 [![Tests](https://github.com/quant-exchange/PriceRangerMCP/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/quant-exchange/PriceRangerMCP/actions/workflows/tests.yml)
