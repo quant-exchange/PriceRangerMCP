@@ -14,9 +14,9 @@ each stock session, where the band beats which baseline. Every formula is in thi
 Credentials: put the personal token from Settings (API & MCP token, the same one MCP uses) in
 PRICERANGER_API_TOKEN, or sign in with --email and your password (prompted, or PRICERANGER_PASSWORD).
 Nothing is written anywhere. The receipts include licensed prices: they are for your evaluation, not
-for redistribution. Needs Python 3.9 or newer (tested on 3.9, 3.12 and 3.14) and matplotlib, plus
-tzdata on Windows:
-    python -m pip install "matplotlib>=3.5,<4" tzdata
+for redistribution. Needs Python 3.9 or newer, resvg-py and a system font (e.g. DejaVu Sans),
+plus tzdata on Windows:
+    python -m pip install "resvg-py>=0.3.2,<1" tzdata
 
 What is graded, per hour and asset (all three baselines are centred on the anchor price the band was
 published on, and their last update uses that anchor, so they know exactly what the band knew):
@@ -41,6 +41,7 @@ import argparse
 import csv
 import getpass
 import http.cookiejar
+import importlib.util
 import json
 import math
 import os
@@ -422,26 +423,119 @@ def signed(value, digits=1):
 
 
 def write_png(path: Path, result: dict, meta: dict) -> None:
+    per_asset, classes = result['per_asset'], result['classes']
+    order = [name for cls in classes for name in sorted(
+        (n for n, v in per_asset.items() if v['class'] == cls),
+        key=lambda n: -(per_asset[n]['ewma']['skill_pct'] or 0))]
+    title = "PriceRanger 90% hour-ahead band vs EWMA, GARCH(1,1) and a time-of-day EWMA"
+    subtitle = (f"{meta['assets']} assets, {meta['hours']:,} graded hours, target bars "
+                f"{meta['first']} to {meta['last']} UTC. Positive skill = PriceRanger's band had the lower interval "
+                "score. \u25b2 / \u25bc = significantly better / worse after Benjamini\u2013Yekutieli correction (5%).")
+    header, cells, notes = chart_summary(classes, meta)
+    # Existing standalone installations can still render without changing their environment.
+    if importlib.util.find_spec('resvg_py') is None and importlib.util.find_spec('matplotlib') is not None:
+        return matplotlib_png(path, result, order, title, subtitle, header, cells, notes)
+
+    from resvg_py import svg_to_bytes
+    from xml.etree.ElementTree import Element, SubElement, tostring
+
+    height = max(1540, 22 * len(order) + 440)
+    svg = Element('svg', xmlns='http://www.w3.org/2000/svg', width='1980', height=str(height),
+                  attrib={'font-family': 'DejaVu Sans, Arial, Liberation Sans, sans-serif'})
+
+    def rect(x, y, w, h, color):
+        SubElement(svg, 'rect', x=str(x), y=str(y), width=str(w), height=str(h), fill=color)
+
+    def text(x, y, value, size=14, align='middle', bold=False):
+        for i, line in enumerate(value.splitlines()):
+            SubElement(svg, 'text', x=str(x), y=str(y + i * (size + 2)), fill='#17212b',
+                       attrib={'font-size': str(size), 'text-anchor': align,
+                               'font-weight': 'bold' if bold else 'normal'}).text = line
+
+    rect(0, 0, 1980, height, 'white')
+    text(40, 54, title, 31, 'start', True)
+    text(40, 90, subtitle, 15, 'start')
+    text(40, 148, 'Skill by asset (%)', 21, 'start', True)
+    text(675, 148, 'Red: worse   /   Green: better', 14, 'end')
+    for c, b in enumerate(BASELINES):
+        text(225 + 180*c, 182, LABEL[b].replace(' (', '\n('), bold=True)
+    row_height = min(42, (height - 440) / len(order))
+    for i, name in enumerate(order):
+        asset = per_asset[name]
+        y = 218 + i * row_height
+        if not i or asset['class'] != per_asset[order[i-1]]['class']:
+            rect(24, y-2, 651, 2, '#17212b')
+            text(12, y+16, asset['class'].upper(), 11, 'start', True)
+        text(128, y+row_height/2+5, name, 13, 'end')
+        for c, b in enumerate(BASELINES):
+            s = asset[b]
+            skill = s['skill_pct']
+            if skill is None:
+                continue
+            fade = round(255 - min(abs(skill), 30) * 5)
+            color = f'rgb({fade},255,{fade})' if skill > 0 else f'rgb(255,{fade},{fade})'
+            mark = {'better': ' \u25b2', 'worse': ' \u25bc'}.get(s['verdict'], '')
+            rect(135 + 180*c, y, 179, row_height-1, color)
+            text(225 + 180*c, y+row_height/2+5, signed(skill, 0) + mark, bold=bool(mark))
+
+    top = 148
+    if 'stock' in classes:
+        text(745, top, 'US stocks by session: pooled skill % (\u00b11.96 SE)', 21, 'start', True)
+        stocks = classes['stock']['baselines']
+        sessions = stocks[BASELINES[0]]['sessions']
+        keys = [(k, label) for k, label in SESSIONS if k in sessions]
+        group = 1128 / len(keys)
+        bars = []
+        for c, b in enumerate(BASELINES):
+            rect(750 + c*310, 174, 18, 18, COLOR[b])
+            text(776 + c*310, 188, LABEL[b], 15, 'start')
+            for i, (key, label) in enumerate(keys):
+                x = 810 + (i + 0.5)*group
+                if c == 0:
+                    text(x, 707, f"{label}\n({sessions[key]['hours']:,} h)")
+                session = stocks[b]['sessions'][key]
+                if session['skill_pct'] is not None:
+                    bars.append((x + (c-1)*48, b, session['skill_pct'], 1.96 * (session['skill_se_pct'] or 0)))
+        limit = max([1] + [abs(v) + e for _, _, v, e in bars])
+        scale = 194 / limit
+        for tick in range(-2, 3):
+            y = 444 - 97*tick
+            rect(810, y, 1128, 1, '#cad3dd' if tick else '#17212b')
+            text(800, y+5, f'{limit*tick/2:.3g}', 13, 'end')
+        for x, b, value, error in bars:
+            y, e = 444 - value*scale, error*scale
+            rect(x-21, min(y, 444), 42, abs(value*scale), COLOR[b])
+            rect(x-1, y-e, 2, 2*e, '#17212b')
+            for cap in (y-e, y+e):
+                rect(x-6, cap, 12, 1, '#17212b')
+            text(x, y-e-8 if value >= 0 else y+e+19, signed(value, 0), 13)
+        top = 812
+
+    text(745, top, 'Summary by asset class (90% target coverage)', 21, 'start', True)
+    for i, row in enumerate([header] + cells):
+        y = top + 24 + i*44
+        rect(745, y, 1196, 43, '#dce7ef' if not i else '#f2f6f9' if i % 2 else 'white')
+        for x, value in zip((802, 946, 1076, 1156, 1232, 1322, 1460, 1646, 1840), row):
+            text(x, y + (16 if '\n' in value else 27), value, 13, bold=not i)
+    for i, note in enumerate(notes):
+        text(40, height-152+i*28, note, 13, 'start')
+    path.write_bytes(svg_to_bytes(svg_string=tostring(svg, encoding='unicode')))
+
+
+def matplotlib_png(path, result, order, title, subtitle, header, cells, notes):
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
     from matplotlib.colors import TwoSlopeNorm
 
     per_asset, classes = result['per_asset'], result['classes']
-    order = [name for cls in classes for name in sorted(
-        (n for n, v in per_asset.items() if v['class'] == cls),
-        key=lambda n: -(per_asset[n]['ewma']['skill_pct'] or 0))]
     rows_n = len(order)
     height = max(14.0, 0.2 * rows_n + 6.5)
     fig = plt.figure(figsize=(18, height))
     grid = fig.add_gridspec(2, 2, width_ratios=[0.9, 1.55], height_ratios=[1.15, 0.85], left=0.06, right=0.985,
                             top=1 - 2.1 / height, bottom=1.6 / height, wspace=0.12, hspace=0.3)
-    fig.text(0.06, 1 - 0.45 / height, "PriceRanger 90% hour-ahead band vs EWMA, GARCH(1,1) and a time-of-day EWMA",
-             fontsize=18, weight='bold', va='top')
-    fig.text(0.06, 1 - 0.85 / height, f"{meta['assets']} assets, {meta['hours']:,} graded hours, target bars "
-             f"{meta['first']} to {meta['last']} UTC. Positive skill = PriceRanger's band had the lower interval "
-             "score. \u25b2 / \u25bc = significantly better / worse after Benjamini\u2013Yekutieli correction (5%).",
-             fontsize=10.5, color='#444', va='top')
+    fig.text(0.06, 1 - 0.45 / height, title, fontsize=18, weight='bold', va='top')
+    fig.text(0.06, 1 - 0.85 / height, subtitle, fontsize=10.5, color='#444', va='top')
 
     heat = fig.add_subplot(grid[:, 0])
     values = [[per_asset[n][b]['skill_pct'] if per_asset[n][b]['skill_pct'] is not None else float('nan')
@@ -495,6 +589,23 @@ def write_png(path: Path, result: dict, meta: dict) -> None:
 
     table_ax = fig.add_subplot(grid[1, 1])
     table_ax.axis('off')
+    table = table_ax.table(cellText=cells, colLabels=header, loc='upper center', cellLoc='center',
+                           colWidths=[0.09, 0.16, 0.08, 0.07, 0.07, 0.09, 0.14, 0.15, 0.15])
+    table.auto_set_font_size(False)
+    table.set_fontsize(8.8)
+    table.scale(1, 1.75)
+    for (r, _c), cell in table.get_celld().items():
+        if r == 0:
+            cell.set_text_props(weight='bold')
+            cell.set_facecolor('#eef2f5')
+    table_ax.set_title('Summary by asset class (90% target coverage)', fontsize=12, loc='left')
+    for k, note in enumerate(notes):
+        fig.text(0.06, (1.32 - 0.25 * k) / height, note, fontsize=8.6, color='#555')
+    fig.savefig(path, dpi=110)
+    plt.close(fig)
+
+
+def chart_summary(classes, meta):
     header = ['Class', 'Baseline', 'Band\nahead on', 'Sig.\nbetter', 'Sig.\nworse', 'Median\nskill',
               'Pooled skill\n(t)', 'Coverage\nband / base', 'Width\nband / base']
     short = {'ewma': 'EWMA', 'garch': 'GARCH(1,1)', 'tod_ewma': 'Time-of-day EWMA'}
@@ -508,17 +619,6 @@ def write_png(path: Path, result: dict, meta: dict) -> None:
                           f"{signed(p['skill_pct'])}% ({signed(p['t'])})",
                           f"{s['coverage_pct'][0]:.1f}% / {s['coverage_pct'][1]:.1f}%",
                           f"{s['width_pct'][0]:.2f}% / {s['width_pct'][1]:.2f}%"])
-    table = table_ax.table(cellText=cells, colLabels=header, loc='upper center', cellLoc='center',
-                           colWidths=[0.09, 0.16, 0.08, 0.07, 0.07, 0.09, 0.14, 0.15, 0.15])
-    table.auto_set_font_size(False)
-    table.set_fontsize(8.8)
-    table.scale(1, 1.75)
-    for (r, _c), cell in table.get_celld().items():
-        if r == 0:
-            cell.set_text_props(weight='bold')
-            cell.set_facecolor('#eef2f5')
-    table_ax.set_title('Summary by asset class (90% target coverage)', fontsize=12, loc='left')
-
     agreement = meta['ewma_check_median_pct']
     notes = [
         "Every baseline is centred on the anchor price the band was published on, and its last update uses that anchor. "
@@ -532,10 +632,7 @@ def write_png(path: Path, result: dict, meta: dict) -> None:
         "more than 90 minutes earlier (thin extended hours, overnight, weekends).",
         f"Generated {meta['generated']} from {meta['source']}. Receipts contain licensed prices: evaluation only, not for redistribution.",
     ]
-    for k, note in enumerate(notes):
-        fig.text(0.06, (1.32 - 0.25 * k) / height, note, fontsize=8.6, color='#555')
-    fig.savefig(path, dpi=110)
-    plt.close(fig)
+    return header, cells, notes
 
 
 def write_csv(path: Path, result: dict) -> None:

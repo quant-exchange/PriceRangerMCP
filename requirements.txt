@@ -21,7 +21,6 @@ langchain-anthropic~=1.7.0
 # 1.2.14, the first release without GHSA-3fx2-cqw9-xr3c.
 langgraph~=1.2.14
 
-# priceranger_band_check.py needs only matplotlib besides the standard library, plus the
-# time-zone database that Windows does not ship.
-matplotlib>=3.5,<4
+# Render the band grader's PNG without Matplotlib's Pillow dependency.
+resvg-py>=0.3.2,<1
 tzdata; sys_platform == "win32"
