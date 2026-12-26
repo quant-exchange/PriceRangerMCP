@@ -15,8 +15,17 @@ select,button,input{background:#1b2733;color:var(--text);border:1px solid #43505
 input[type=number]{width:82px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
 button,select{cursor:pointer}button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
 section,aside{min-width:0;background:linear-gradient(145deg,#17212b,var(--panel));border:1px solid var(--border);border-radius:14px;padding:20px;margin-top:12px}
-.layout{display:grid;grid-template-columns:minmax(230px,1fr) minmax(0,3fr);gap:14px}.attempts{max-height:430px;overflow:auto}
-.attempt{display:block;width:100%;margin-bottom:8px;text-align:left;background:#10171e}.attempt[aria-pressed=true]{border-color:var(--mint)}.attempt strong,.attempt small{display:block;overflow-wrap:anywhere}
+.layout{display:grid;grid-template-columns:minmax(252px,1fr) minmax(0,3fr);gap:14px}.attempts{max-height:490px;overflow:auto;scrollbar-width:thin;scrollbar-color:#43576a transparent}
+.attempt{display:block;width:100%;margin-bottom:10px;text-align:left;background:#10171e;padding:0 11px 10px;border-radius:11px;overflow:hidden}
+.attempt:hover{border-color:var(--ink)}.attempt[aria-pressed=true]{border-color:var(--mint);box-shadow:inset 0 0 0 1px #89e1c235}
+.attempt strong,.attempt small{display:block;overflow-wrap:anywhere}.attempt small{margin:2px 0 4px}.attempt strong{line-height:1.3}
+.family{display:flex;align-items:center;justify-content:space-between;gap:3px;min-height:46px;margin:0 -11px 9px;padding:0 7px 0 11px;
+ color:var(--ink);font:700 11px/1.25 ui-monospace,SFMono-Regular,Consolas,monospace;text-transform:uppercase;letter-spacing:.07em;
+ border-bottom:1px solid color-mix(in srgb,var(--ink) 18%,transparent);
+ background:linear-gradient(100deg,#101922 12%,transparent 88%),radial-gradient(ellipse at 82% 110%,color-mix(in srgb,var(--ink) 20%,transparent),transparent 66%),radial-gradient(#b5d9ff24 .8px,transparent 1px) 0 0/8px 8px,#0c141e}
+.family svg{width:42%;max-width:94px;height:44px;flex:none;overflow:visible;filter:drop-shadow(0 0 5px color-mix(in srgb,var(--ink) 45%,transparent))}
+.family-key{border-top:1px solid var(--border);padding-top:12px;margin-top:6px;font-size:13px;color:var(--muted);line-height:1.45}
+.family-key b{color:var(--ink)}.family-key small{display:block;font-size:11px;margin-top:4px}
 .metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:10px;margin:14px 0}
 .metric{background:#0d151e;border-radius:8px;padding:10px}.metric small,.metric b{display:block}.metric b{font-size:19px}
 svg.chart{width:100%;height:auto;max-height:310px;display:block;background:#0d151e;border-radius:8px}.chart text{fill:var(--muted);font:12px monospace}
@@ -43,7 +52,7 @@ details{margin-top:12px}summary{cursor:pointer;color:var(--cyan)}.clock-grid,.pl
 .loop-steps b{font-size:13px}.loop-steps .locked button{opacity:.55}.loop-steps .next button{border-color:var(--cyan)}.loop-steps .next b{color:var(--cyan)}
 .loop-steps .good button{border-color:rgba(137,225,194,.55)}.loop-steps .good b{color:var(--mint)}.loop-steps .bad button{border-color:rgba(255,160,161,.5)}.loop-steps .bad b{color:var(--red)}
 .loop-steps .wait button{border-color:rgba(255,189,98,.45)}.loop-steps .wait b{color:var(--amber)}#loop-next code{color:var(--cyan);overflow-wrap:anywhere}
-@media(max-width:720px){main{padding:16px 10px}.layout,.clock-grid,.planner-grid{grid-template-columns:1fr;gap:12px}.attempts{max-height:180px}section,aside{padding:14px}.chart text{font-size:15px}#activity{margin:0}.loop-steps{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:720px){main{padding:16px 10px}.layout,.clock-grid,.planner-grid{grid-template-columns:minmax(0,1fr);gap:12px}.attempts{max-height:254px}section,aside{padding:14px}.chart text{font-size:15px}#activity{margin:0}.loop-steps{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style></head>
 <body><main>
 <header><div><img class="wordmark" src="pricerangerai-wordmark.png" alt="PriceRangerAI" width="161" height="38">
@@ -57,7 +66,8 @@ details{margin-top:12px}summary{cursor:pointer;color:var(--cyan)}.clock-grid,.pl
 <div id="errors" role="alert"></div>
 <div class="controls"><label>Asset <select id="asset"></select></label><label>Horizon <select id="horizon"><option value="1">1H</option><option value="4" selected>4H</option></select></label>
 <span id="scope" class="muted"></span></div>
-<div class="layout"><aside><div class="kicker">02 / ITERATIONS</div><h2>Attempt timeline</h2><div class="attempts" id="attempts"></div></aside>
+<div class="layout"><aside><div class="kicker">02 / ITERATIONS</div><h2>Attempt timeline</h2><div class="attempts" id="attempts"></div>
+<div id="family-key" class="family-key" aria-live="polite" hidden></div></aside>
 <section><div class="kicker">03 / WALK-FORWARD REPLAY</div><h2 id="title">Waiting for an evaluation</h2><p id="subtitle" class="muted"></p>
 <div id="metrics" class="metrics"></div><div id="plot"></div><div class="legend"><span class="ember" id="legendband">■ Published 90% band</span><span class="blue">■ Candidate 90% band</span><span>━ Realized close</span><span class="red">● Candidate miss</span></div>
 <p id="comparison" class="muted"></p><div id="strategy"></div><details><summary>All assets in this attempt</summary><div id="allassets" class="tablewrap"></div></details>
@@ -153,12 +163,65 @@ function chart(parent, points, future=false){
  if(future){append('text',{x:x0,y:H-3}).textContent='SEAL';append('text',{x:x1-96,y:H-3}).textContent='+ TARGET END'}
  parent.append(svg);
 }
+// The diagrams are local line art, not plots of forecast data.
+const families={
+ tree:['Decision tree','#73e6ae','Branches split inputs into smaller groups. Each leaf gives a prediction.',
+  'M46 6V12H24V21M46 12H68V21M24 21V27H10V37M24 27H36V37M68 21V27H56V37M68 27H82V37',
+  'M46 1l5 5-5 5-5-5ZM20 17h8v7h-8ZM64 17h8v7h-8Z',[[10,37],[36,37],[56,37],[82,37]]],
+ neural:['Neural net','#ff99cf','Layers of connected units learn how to turn inputs into a forecast.',
+  'M10 10L40 5L10 22L40 22L10 34L40 39L10 10L40 22L10 22L40 39M10 34L40 5L66 12L40 22L66 32L40 39L66 12L85 22L66 32L40 5',
+  'M10 10L40 22L66 12L85 22M10 34L40 39L66 32L85 22',[[10,10],[10,22],[10,34],[40,5],[40,22],[40,39],[66,12],[66,32],[85,22]]],
+ quantum:['Quantum sim','#c8a1ff','A simulated quantum circuit produces the forecast readout. No quantum hardware is involved.',
+  'M28 22a18 18 0 1 0 36 0a18 18 0 1 0-36 0M46 1V43M9 22H83M25 39L67 5M46 4C30 4 30 40 46 40S62 4 46 4',
+  'M13 33C7 21 75 0 79 11S18 44 13 33ZM46 22L59 8M53 9L59 8L58 14',[[46,22],[71,20],[22,24]]],
+ quantum_hybrid:['Quantum hybrid','#8bdeff','A simulated circuit and a classical estimator both contribute to the forecast.',
+  'M4 10H54M4 22H54M4 34H54M18 10V34M42 10V22M54 10L70 22L54 34M70 22H89',
+  'M12 4H24V16H12ZM37 17H47V27H37ZM13 34H23M18 29V39M54 22C63 1 68 43 76 22S85 22 89 22',[[18,34],[42,10],[54,10],[54,34],[89,22]]],
+ ml:['Classical ML','#ffcb75','A model learns a relationship from examples, such as a regression fitted to past outcomes.',
+  'M6 4V39H87M11 29L81 4M11 41L81 16',
+  'M11 35L81 10',[[15,28],[22,35],[27,22],[34,29],[41,18],[49,26],[54,16],[65,20],[69,8],[77,15]]],
+ statistical:['Statistical','#66e0e2','A statistical estimate, such as recent volatility or a historical quantile, sets the range.',
+  'M5 37H87M46 3V37M27 20V37M65 20V37M10 37C29 37 29 15 46 15S63 37 82 37',
+  'M5 37C35 37 30 5 46 5S57 37 87 37',[[27,30],[46,5],[65,30]]],
+ rules:['Rule-based','#ffab86','Explicit conditions or thresholds determine the model response.',
+  'M5 22H31M55 22H66V9H86M66 22V35H86',
+  'M31 22L43 10L55 22L43 34ZM74 8L78 12L85 4M76 31L84 39M76 39L84 31',[[8,22],[66,22]]],
+ ensemble:['Ensemble','#b9e584','Several predictors combine their outputs into one forecast.',
+  'M6 10L32 3L58 10L32 17ZM6 22L32 15L58 22L32 29ZM6 34L32 27L58 34L32 41ZM58 10L80 22L58 34M58 22H80',
+  'M6 10L32 17L58 10M6 22L32 29L58 22M6 34L32 41L58 34M75 22L80 17L85 22L80 27Z',[[80,22]]],
+ custom:['Custom','#bbcadc','No specific model family is available. Check the model notes for the method.',
+  'M5 22H19M73 22H87M46 2L73 12V32L46 42L19 32V12Z',
+  'M36 15L28 22L36 29M56 15L64 22L56 29M49 11L43 33',[[8,22],[84,22]]]
+};
+function familyBadge(button,run,active){
+ const key=Object.hasOwn(families,run.model_family)?run.model_family:'custom';
+ const [label,ink,description,lines,accent,nodes]=families[key];
+ button.style.setProperty('--ink',ink);
+ const badge=make('span',label,'family');
+ badge.title=description;
+ const svg=svgNode('svg',{viewBox:'0 0 92 44',fill:'none',stroke:'currentColor','stroke-linejoin':'round',
+   'stroke-linecap':'round','aria-hidden':'true',focusable:'false'});
+ svg.append(svgNode('path',{d:lines,'stroke-width':1.25,opacity:.65}),
+   svgNode('path',{d:accent,stroke:key==='quantum_hybrid'?'#d7a2ff':'currentColor','stroke-width':2.1}));
+ for(const [cx,cy] of nodes)svg.append(svgNode('circle',{cx,cy,r:2.7,fill:'#f5fcff','stroke-width':1.4}));
+ badge.append(svg);
+ if(active){
+   const guide=$('family-key');guide.hidden=false;guide.style.setProperty('--ink',ink);
+   guide.replaceChildren(make('b',label+' · '),description);
+   if(key!=='custom')guide.append(make('small',run.family_inferred?'Inferred from model name':'Declared by model'));
+ }
+ return badge;
+}
 function renderEval(asset,h){
- const choices=state.runs.filter(r=>r.assets[asset]&&r.horizon===h).reverse(), list=$('attempts');empty(list);
+ const choices=state.runs.filter(r=>r.assets[asset]&&r.horizon===h).reverse(), list=$('attempts');
+ const scroll=list.scrollTop, refocus=list.contains(document.activeElement);empty(list);
+ $('family-key').hidden=true;
  if(follow || !choices.some(r=>r.id===selected))selected=choices[0]?.id;
  for(const r of choices){const s=r.assets[asset].summary,b=make('button',null,'attempt');b.setAttribute('aria-pressed',String(r.id===selected));
-   b.append(make('strong',r.note||r.model),make('small',`${r.model} · ${r.model_sha256.slice(0,9)}${r.band?` · vs ${r.band}`:''}`),make('span',`${s.pass?'PASS':'MISS'} · ${skill(s.vs_band_pct)} · ${pct(s.coverage_pct)}`,s.pass?'mint':'red'));
+   b.append(familyBadge(b,r,r.id===selected),make('strong',r.note||r.model),make('small',`${r.model} · ${r.model_sha256.slice(0,9)}${r.band?` · vs ${r.band}`:''}`),make('span',`${s.pass?'PASS':'MISS'} · ${skill(s.vs_band_pct)} · ${pct(s.coverage_pct)}`,s.pass?'mint':'red'));
    b.onclick=()=>{selected=r.id;follow=r===choices[0];renderEval(asset,h);renderClock(asset,h);renderNotes(asset,h);renderPlanner(asset,h);renderLoop(asset,h)};list.append(b)}
+ list.scrollTop=follow?0:scroll;
+ if(refocus)list.querySelector('[aria-pressed=true]')?.focus({preventScroll:true});
  const r=choices.find(r=>r.id===selected);for(const id of ['metrics','plot','diagnostics','allassets','strategy'])empty($(id));
  $('comparison').textContent='';$('subtitle').textContent='';$('legendband').textContent='■ Published 90% band';
  if(!r){$('title').textContent='No attempt on this asset and horizon yet';list.textContent='Run eval from a terminal or coding agent.';return}

@@ -19,6 +19,36 @@ import starter_forward_timer as timer
 
 
 class ModelLabTests(unittest.TestCase):
+    def test_attempt_family_is_declared_or_inferred_without_rewriting_history(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            args = argparse.Namespace(runs_dir=root / 'runs', horizon=1, points=2, warmup_days=7,
+                                      note='Compare to a neural net', band='sim_tight')
+            payload = lab.library_payload(lab.synthetic_payload(1), lab.DEMO_BAND)
+            model, digest = lab.model_file(lab.HERE / 'lab_volatility.py')
+            end = datetime(2025, 2, 1, tzinfo=timezone.utc)
+            lab.save_run(args, model, digest, [payload], end, 'Synthetic replay')
+            model.MODEL_FAMILY = 'tree'
+            lab.save_run(args, model, digest, [payload], end, 'Synthetic replay')
+            history = args.runs_dir / 'history.jsonl'
+            original = history.read_bytes()
+            state = lab.snapshot(args.runs_dir, root / 'clock', lab.inventory(args.runs_dir, root / 'clock'))
+            first, second = state['runs']
+            self.assertEqual((first['model_family'], first['family_inferred']), ('statistical', True))
+            self.assertEqual(second['model_family'], 'tree')
+            self.assertNotIn('family_inferred', second)
+            model.MODEL_FAMILY = 'typo'
+            with self.assertRaisesRegex(ValueError, 'MODEL_FAMILY'):
+                lab.save_run(args, model, digest, [payload], end, 'Synthetic replay')
+            self.assertEqual(history.read_bytes(), original)
+
+    def test_badges_distinguish_hybrids_and_do_not_match_substrings(self):
+        self.assertEqual(lab.infer_family('lab_qiskit_hybrid'), 'quantum_hybrid')
+        self.assertEqual(lab.infer_family('lab_qiskit'), 'quantum')
+        self.assertEqual(lab.infer_family('starter_neural_model'), 'neural')
+        self.assertEqual(lab.infer_family('starter_tree_model'), 'tree')
+        self.assertEqual(lab.infer_family('street_network'), 'custom')
+
     @unittest.skipUnless(importlib.util.find_spec('qiskit'), 'requires the Lab research stack')
     def test_qiskit_demo_seals_and_grades_both_models_after_matched_replay(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(lab, 'serve') as serve:

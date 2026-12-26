@@ -462,7 +462,34 @@ def replay_cost(payload, args, measured):
                            'measured_bps_per_side': found['cost_bps_per_side'], 'account': found['account']}
 
 
+MODEL_FAMILIES = ('tree', 'neural', 'quantum', 'quantum_hybrid', 'ml', 'statistical', 'rules', 'ensemble', 'custom')
+
+
+def infer_family(name):
+    """A display hint for untagged runs. Never classify by the opponent, score or free-text note."""
+    tokens = set(re.findall(r'[a-z0-9]+', name.lower()))
+    if name in ('lab_qiskit', 'lab_qiskit_hybrid') or (
+            tokens & {'qiskit', 'quantum'} and tokens & {'sim', 'statevector', 'simulator'}):
+        return 'quantum_hybrid' if 'hybrid' in tokens else 'quantum'
+    if tokens & {'ensemble', 'committee', 'stacking'}:
+        return 'ensemble'
+    if tokens & {'tree', 'forest', 'xgb', 'xgboost', 'lightgbm', 'catboost'}:
+        return 'tree'
+    if tokens & {'neural', 'mlp', 'lstm', 'transformer', 'gru', 'cnn', 'rnn'}:
+        return 'neural'
+    if tokens & {'ml', 'sklearn', 'svm', 'ridge', 'regression', 'knn', 'qr'} or name == 'lab_quantile':
+        return 'ml'
+    if tokens & {'volatility', 'vol', 'iv', 'ewma', 'garch', 'har', 'arima', 'quantile', 'conformal', 'seasonal', 'clock'}:
+        return 'statistical'
+    if tokens & {'rules', 'threshold', 'momentum', 'trend', 'fade', 'reversal', 'reversion', 'snapback', 'edge'}:
+        return 'rules'
+    return 'custom'
+
+
 def save_run(args, model, digest, payloads, end, source, measured=None):
+    family = getattr(model, 'MODEL_FAMILY', None)
+    if family is not None and family not in MODEL_FAMILIES:
+        raise ValueError(f'Expected MODEL_FAMILY to be one of: {", ".join(MODEL_FAMILIES)}')
     by_asset, costs = {}, {}
     fee = getattr(args, 'fee_bps', None)
     for p in payloads:
@@ -473,6 +500,7 @@ def save_run(args, model, digest, payloads, end, source, measured=None):
     all_rows = [r for a in by_asset.values() for r in a['series']]
     run = {'schema': 1, 'id': uuid.uuid4().hex, 'at': timer.utc_now().isoformat(),
            'source': source, 'model': model.__name__, 'model_sha256': digest, 'note': args.note,
+           **({'model_family': family} if family else {}),
            'horizon': args.horizon, 'end_exclusive': end.isoformat(), 'warmup_days': args.warmup_days,
            'points_per_asset': args.points, 'summary': summary(all_rows), 'assets': by_asset,
            **({'costs': costs} if measured is not None else {}),
@@ -658,6 +686,9 @@ def snapshot(runs, ledger, files, demo=False, executions=None):
                                 state['events'].append(run)
                             else:
                                 backfill_split(run)
+                                if 'model_family' not in run:
+                                    run['model_family'] = infer_family(str(run['model']))
+                                    run['family_inferred'] = True
                                 state['runs'].append(run)
                         except (ValueError, KeyError, TypeError) as err:
                             state['errors'].append(f'{path.name} line {number}: {err}')
