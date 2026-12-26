@@ -1,5 +1,5 @@
 # PriceRanger Model Lab in one image: the open-source Lab, its examples and starter scripts, and a Python
-# research stack (NumPy, pandas, SciPy, scikit-learn, XGBoost, PyTorch CPU, statsmodels, arch,
+# research stack (NumPy, pandas, SciPy, scikit-learn, XGBoost, PyTorch CPU, Qiskit, statsmodels, arch,
 # resvg-py, JupyterLab). Nothing private is in it, and no token is ever baked in: pass yours at run time.
 #
 # Straight from GitHub (no clone needed):

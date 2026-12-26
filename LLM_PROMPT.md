@@ -125,6 +125,12 @@ send your code, token, or prices anywhere. Use an isolated environment for unfam
 bars as `[bar_utc, open, high, low, close, volume]` (see `ohlcv_columns`). Both stop strictly before
 the anchor bar. Older receipt files may lack `ohlcv`: fall back to `bars`.
 
+For circuit-based forecasts, copy `lab_qiskit.py` (direct width) or `lab_qiskit_hybrid.py`
+(swap-test blend) and the matching `.md`. The Lab image includes Qiskit. Use exact local
+statevectors, not remote jobs. Keep the model logic in the hashed entry file, report the
+backend and compare against `lab_volatility.py` on identical targets. Try `serve --demo --qiskit`
+offline. Use the same `eval` and, only after approval, `forward` commands as any other model.
+
 A model may also return a trading rule beside its band, which the Lab seals and settles:
 
 ```python

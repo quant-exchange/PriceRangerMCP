@@ -1,4 +1,5 @@
 import argparse
+import importlib.util
 import json
 import subprocess
 import sys
@@ -18,6 +19,66 @@ import starter_forward_timer as timer
 
 
 class ModelLabTests(unittest.TestCase):
+    @unittest.skipUnless(importlib.util.find_spec('qiskit'), 'requires the Lab research stack')
+    def test_qiskit_demo_seals_and_grades_both_models_after_matched_replay(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(lab, 'serve') as serve:
+            def inspect(args, demo):
+                self.assertTrue(demo)
+                files = lab.inventory(args.runs_dir, args.ledger_dir)
+                state = lab.snapshot(args.runs_dir, args.ledger_dir, files, demo=True)
+                self.assertEqual(state['errors'], [])
+                self.assertEqual(len(state['clocks']), 6)
+                for h in (1, 4):
+                    runs = {r['model']: r for r in state['runs'] if r['horizon'] == h}
+                    self.assertEqual(set(runs), {'lab_volatility', 'lab_qiskit', 'lab_qiskit_hybrid'})
+                    targets = [r['target'] for r in runs['lab_volatility']['assets']['SIM']['series']]
+                    for name in ('lab_qiskit', 'lab_qiskit_hybrid'):
+                        run = runs[name]
+                        self.assertEqual([r['target'] for r in run['assets']['SIM']['series']], targets)
+                        self.assertEqual(run['summary']['fallbacks'], 0)
+                        key = f"{name}-{run['model_sha256'][:12]}"
+                        self.assertEqual(lab.check_notes(state['notes'][key]['text']), [])
+                        clock = next(c for c in state['clocks'] if c['model'] == timer.ledger_key(key, h))
+                        self.assertEqual((clock['sealed'], clock['graded']), (1, 1))
+                        issued = clock['recent'][0]
+                        self.assertIn('statevector', issued['backend'])
+                        self.assertIsNone(issued['trade'])
+                        self.assertGreater(datetime.fromisoformat(issued['issued']), timer.parse_utc(targets[-1]))
+
+            serve.side_effect = inspect
+            self.assertEqual(lab.main(['serve', '--demo', '--qiskit', '--ledger-dir', tmp, '--runs-dir', tmp]), 0)
+            serve.assert_called_once()
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+
+    @unittest.skipUnless(importlib.util.find_spec('qiskit'), 'requires the Lab research stack')
+    def test_qiskit_models_replay_the_sealed_forecast_and_declare_short_history(self):
+        p = lab.library_payload(lab.synthetic_payload(1), lab.DEMO_BAND)
+        _, t, price, _, lo, hi, *_ = p['rows'][-3]
+        target = timer.parse_utc(t)
+        predictions = {}
+        for name in ('lab_qiskit', 'lab_qiskit_hybrid'):
+            model, digest = lab.model_file(lab.HERE / f'{name}.py')
+            short = model.predict_live(dict(p, rows=[], bars=[]), price, lo, hi, target)
+            self.assertTrue(short['fallback'])
+            self.assertEqual((short['lo'], short['hi']), (lo, hi))
+            replay = lab.evaluate(p, model, target + lab.HOUR, 1, 7)[0]
+            self.assertFalse(replay['unchanged'])
+            baseline = lab.evaluate(lab.synthetic_payload(1), model, target + lab.HOUR, 1, 7)[0]
+            if name == 'lab_qiskit':
+                self.assertEqual(replay['candidate'], baseline['candidate'])
+            else:
+                self.assertNotEqual(replay['candidate'], baseline['candidate'])
+            with tempfile.TemporaryDirectory() as tmp:
+                live = dict(target_utc=target, anchor=price, band_lo=lo, band_hi=hi, band='sim_tight')
+                key = f'{name}-{digest[:12]}@sim_tight'
+                status, path = timer.issue_sealed_forecast(Path(tmp), key, model, 'SIM', p, live, now_utc=target)
+                self.assertEqual(status, 'sealed')
+                issue = timer.verify_sealed(path)
+                self.assertEqual(issue['candidate_band'], replay['candidate'])
+                self.assertEqual(issue['band'], 'sim_tight')
+                predictions[name] = replay['candidate']
+        self.assertNotEqual(predictions['lab_qiskit'], predictions['lab_qiskit_hybrid'])
+
     def test_header_wordmark_is_served_locally_under_the_private_url(self):
         class Logo(HTMLParser):
             src = None
