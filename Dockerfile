@@ -1,6 +1,6 @@
 # PriceRanger Model Lab in one image: the open-source Lab, its examples and starter scripts, and a Python
-# research stack (NumPy, pandas, SciPy, scikit-learn, XGBoost, LightGBM, PyTorch CPU, statsmodels, arch,
-# matplotlib, JupyterLab). Nothing private is in it, and no token is ever baked in: pass yours at run time.
+# research stack (NumPy, pandas, SciPy, scikit-learn, XGBoost, PyTorch CPU, statsmodels, arch,
+# resvg-py, JupyterLab). Nothing private is in it, and no token is ever baked in: pass yours at run time.
 #
 # Straight from GitHub (no clone needed):
 #   docker build -t priceranger-lab https://github.com/quant-exchange/PriceRangerMCP.git#main
@@ -14,12 +14,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    HOME=/home/lab \
-    MPLCONFIGDIR=/home/lab/.cache/matplotlib
+    HOME=/home/lab
 
-# git for updates, tini so Ctrl+C and `docker stop` reach the Lab, libgomp1 for XGBoost and LightGBM.
+# git for updates, tini for signals, libgomp1 for XGBoost, DejaVu for the headless band chart.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends git ca-certificates tini libgomp1 \
+    && apt-get install -y --no-install-recommends git ca-certificates tini libgomp1 fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 
 # PyTorch from its CPU-only index: a few hundred MB instead of several GB of CUDA libraries.

@@ -88,8 +88,8 @@ case "$command" in
         exec python - <<'EOF'
 import importlib, platform
 print('Python', platform.python_version())
-for name in ('numpy', 'pandas', 'scipy', 'sklearn', 'xgboost', 'lightgbm', 'torch', 'statsmodels', 'arch',
-             'matplotlib', 'fastmcp', 'jupyterlab'):
+for name in ('numpy', 'pandas', 'scipy', 'sklearn', 'xgboost', 'torch', 'statsmodels', 'arch',
+             'resvg_py', 'fastmcp', 'jupyterlab'):
     try:
         print(f'{name:12s}', importlib.import_module(name).__version__)
     except Exception as err:  # noqa: BLE001

@@ -153,8 +153,20 @@ class TestStatisticsTests(unittest.TestCase):
         self.assertEqual([s['verdict'] for s in screens], ['better', 'undecided', 'undecided', 'worse', 'undecided'])
 
 
-@unittest.skipUnless(importlib.util.find_spec('matplotlib'), 'matplotlib is not installed')
+@unittest.skipUnless(importlib.util.find_spec('resvg_py') or importlib.util.find_spec('matplotlib'),
+                     'no chart renderer installed')
 class EndToEndTests(unittest.TestCase):
+    @unittest.skipUnless(importlib.util.find_spec('resvg_py'), 'resvg-py is not installed')
+    def test_crypto_only_chart_escapes_labels_and_needs_no_matplotlib(self):
+        payload = synthetic_payload('A&B', 1)
+        payload['asset_class'] = 'crypto'
+        with tempfile.TemporaryDirectory() as tmp, patch.dict('sys.modules', {'matplotlib': None, 'PIL': None}), \
+                contextlib.redirect_stdout(io.StringIO()):
+            out = Path(tmp) / 'check.png'
+            check.run([payload], 'saved <receipts> & notes', out)
+            self.assertTrue(out.read_bytes().startswith(b'\x89PNG\r\n\x1a\n'))
+            self.assertGreater(out.stat().st_size, 20_000)
+
     def test_grades_saved_receipts_and_writes_png_csv_json(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
