@@ -73,7 +73,7 @@ python priceranger_lab.py serve --demo --open
 
 One image holds everything in this repository (the Lab, its examples, the starter models and the band
 grader) and a Python research stack: NumPy, pandas, SciPy,
-scikit-learn, XGBoost, PyTorch (CPU), statsmodels, arch, resvg-py and JupyterLab. You need
+scikit-learn, XGBoost, PyTorch (CPU), Qiskit, statsmodels, arch, resvg-py and JupyterLab. You need
 only Docker. Your token is passed in at run time and never stored in the image; the dashboard is published
 on your machine's `127.0.0.1` only.
 
@@ -83,6 +83,7 @@ on your machine's `127.0.0.1` only.
 git clone https://github.com/quant-exchange/PriceRangerMCP.git && cd PriceRangerMCP
 docker compose build                                   # a few minutes the first time
 docker compose run --rm --service-ports lab demo       # offline demo: open the printed URL
+docker compose run --rm --service-ports lab demo --qiskit  # alternative: local circuit vs hybrid vs classical
 
 cp env.example .env                                    # paste your member token: PRICERANGER_MCP_TOKEN=...
 docker compose run --rm lab connect                    # checks REST and MCP with your token
@@ -426,6 +427,40 @@ learning why a model works, and the next coding LLM that has to improve it. See
 [`lab_volatility.md`](lab_volatility.md) and [`lab_quantile.md`](lab_quantile.md), and check yours with
 `python priceranger_lab.py notes --model my_first_model.py`.
 
+### Local Qiskit forecasts
+
+The Lab image includes IBM's Qiskit SDK. No IBM account, hardware access or shots are needed.
+To run outside Docker, use `python -m pip install "qiskit==2.6.3"` (Python 3.10+).
+The regular Lab and its offline demo still work without Qiskit.
+
+```bash
+python priceranger_lab.py serve --demo --qiskit --open
+```
+
+The temporary dashboard compares three forecasts on identical simulated targets at 1H and 4H.
+Each gets a separate synthetic seal and settlement **after** its replay window. None are live evidence.
+
+* [Direct circuit](lab_qiskit.md): a two-qubit readout predicts the range width. A classical
+  search fits the final rotation on settled receipts. The supplied band is not blended into the fit.
+* [Hybrid](lab_qiskit_hybrid.md): a three-qubit swap test weights a classical volatility estimate
+  against the supplied band. [Recent volatility](lab_volatility.md) is the classical control.
+
+For member data, choose an exclusive development cutoff and use the ordinary Lab commands.
+Replace `YYYY-MM-DD` below. Only run `forward` after approving the model; add `--watch`
+to keep issuing and settling. Use the same `--band` on both commands for a library benchmark.
+
+```bash
+python priceranger_lab.py eval --model lab_qiskit.py --assets BTC --horizon 1 --end YYYY-MM-DD
+python priceranger_lab.py eval --model lab_qiskit_hybrid.py --assets BTC --horizon 1 --end YYYY-MM-DD
+python priceranger_lab.py forward --model lab_qiskit_hybrid.py --assets BTC --horizon 1
+python priceranger_lab.py proof
+```
+
+Copy either model **and its notes** to start your own. Keep the circuit and calibration in
+the entry file so edits change the track hash. Seals record the simulator and Qiskit version
+in `backend`. Compare coverage and interval scores on later targets, not just a replay:
+local simulation does not establish a quantum advantage.
+
 ### 2. Hand the Harness to Any Coding LLM
 
 Open [`LLM_PROMPT.md`](LLM_PROMPT.md) and paste the prompt straight into **GitHub Copilot, Claude
@@ -741,6 +776,7 @@ virtual environment: installing the updated requirements does not remove older p
 | `priceranger_lab.py` | **Model Lab** local web server + CLI (`serve`, `connect`, `note`, `notes`, `eval`, `forward`, `settle`, `proof`, `exec`, `alpaca`) | Optional (`--demo` needs none) |
 | `lab_ui.html` & `pricerangerai-wordmark.png` | Self-contained dark Model Lab dashboard (loopback-only, zero external calls) | None |
 | `lab_volatility.py` & `lab_quantile.py` | Two portable starter range models for Model Lab (`predict_live` contract) | None |
+| `lab_qiskit.py` & `lab_qiskit_hybrid.py` | Direct circuit and hybrid range models using local Qiskit statevectors | None for simulation |
 | `lab_trend_trade.py` | A range model that also returns a trade, to show the strategy clock (not an edge) | None |
 | `lab_volatility.md`, `lab_quantile.md` & `lab_trend_trade.md` | Their model notes: plain English and the math, shown in the Lab | None |
 | `starter_tree_model.py` & `starter_neural_model.py` | Standalone walk-forward baselines: a boosted quantile tree (XGBoost or scikit-learn) and a pure-NumPy neural net, 1H or 4H | Token |
@@ -749,7 +785,7 @@ virtual environment: installing the updated requirements does not remove older p
 | `lab_alpaca.py` | Read-only Alpaca sync (GET requests only): finished paper or live orders reported in that schema, linked to seals by `client_order_id` | Your Alpaca keys, never stored |
 | `starter_forward_timer.py` | SHA-256 write-once forward clock (bands and trades) used by Model Lab and standalone runs | Token for live seals |
 | `Dockerfile`, `docker-compose.yml` & `docker-entrypoint.sh` | One image with the Lab, the starter models and the research stack (see "Run the Lab in Docker") | Token at run time for live data |
-| `requirements-lab.txt` | The research stack the image ships (NumPy, pandas, SciPy, scikit-learn, XGBoost, statsmodels, arch, JupyterLab) | None |
+| `requirements-lab.txt` | The research stack the image ships (NumPy, pandas, SciPy, scikit-learn, XGBoost, Qiskit, statsmodels, arch, JupyterLab) | None |
 | `LLM_PROMPT.md` | Copy-paste prompt, leakage rules, and file contract for any coding LLM | None |
 | `START.md` | Hand it to an AI assistant to set everything up with you, step by step, offline first | None |
 | `env.example` & `config.yaml` | Secret-free environment template (token, optional Alpaca keys) and the LLM grader's settings | None |

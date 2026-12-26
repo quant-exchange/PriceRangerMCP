@@ -37,6 +37,7 @@ usage() {
 PriceRanger Model Lab: commands
 
   demo                  Offline synthetic demo. No token, no live data. Open the printed URL.
+  demo --qiskit         Local Qiskit circuit and hybrid forecasts vs recent volatility, 1H and 4H
   serve                 Your member workspace dashboard (lab_runs/ and forward_ledger/ in /workspace).
   connect               Check your token against the REST API and MCP.
   eval | forward | settle | proof | notes | note
@@ -88,7 +89,7 @@ case "$command" in
         exec python - <<'EOF'
 import importlib, platform
 print('Python', platform.python_version())
-for name in ('numpy', 'pandas', 'scipy', 'sklearn', 'xgboost', 'torch', 'statsmodels', 'arch',
+for name in ('numpy', 'pandas', 'scipy', 'sklearn', 'xgboost', 'torch', 'qiskit', 'statsmodels', 'arch',
              'resvg_py', 'fastmcp', 'jupyterlab'):
     try:
         print(f'{name:12s}', importlib.import_module(name).__version__)

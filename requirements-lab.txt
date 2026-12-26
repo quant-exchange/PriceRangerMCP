@@ -7,6 +7,7 @@ pandas>=2.2,<4
 scipy>=1.13,<2
 scikit-learn>=1.5,<2
 xgboost>=2.1,<5
+qiskit==2.6.3
 statsmodels>=0.14,<1
 arch>=7,<10
 jupyterlab>=4.2,<5

@@ -943,6 +943,8 @@ def synthetic_payload(h, count=550):
 
 DEMO_MODELS = [('lab_volatility.py', 'Recent volatility'), ('lab_quantile.py', 'Regime quantiles'),
                ('lab_trend_trade.py', 'Range band + trend trade')]
+QISKIT_MODELS = [DEMO_MODELS[0], ('lab_qiskit.py', 'Qiskit: direct circuit'),
+                 ('lab_qiskit_hybrid.py', 'Qiskit: hybrid volatility')]
 
 
 def library_payload(payload, band, shrink=0.85):
@@ -962,30 +964,34 @@ DEMO_BAND = {'id': 'sim_tight', 'name': 'Tighter band (synthetic)', 'tier': 'can
 
 def seed_demo(args):
     end = datetime(2025, 2, 1, tzinfo=timezone.utc)
+    quantum = getattr(args, 'qiskit', False)
+    models = QISKIT_MODELS if quantum else DEMO_MODELS
     for h in (1, 4):
         p = synthetic_payload(h)
-        if h == 4:
+        if h == 4 and not quantum:
             # One attempt against a library band instead of the baseline, before the others so they stay on top.
             model, digest = model_file(HERE / DEMO_MODELS[0][0])
             options = argparse.Namespace(horizon=h, warmup_days=7, points=60, runs_dir=args.runs_dir, band=DEMO_BAND['id'],
                                          note=f'{DEMO_MODELS[0][1]}, against a tighter library band')
             save_run(options, model, digest, [library_payload(p, DEMO_BAND)], end, 'Synthetic replay')
-        for filename, note in DEMO_MODELS:
-            model, digest = model_file(HERE / filename)
-            attach_notes(args, HERE / filename, model, digest)
-            options = argparse.Namespace(horizon=h, warmup_days=7, points=60, note=note, runs_dir=args.runs_dir)
-            save_run(options, model, digest, [p], end, 'Synthetic replay')
-        # A simulated issue (with its order), then its synthetic settlement through the same timer as live. It is
-        # three targets from the end so the bars its order trades in have settled too.
         a, t, price, _, low, high, *_ = p['rows'][-3]
         past = dict(p, bars=[bar for bar in p['bars'] if bar[0] < a], rows=[r for r in p['rows'] if r[1] < a],
                     **as_of(p, a))
-        name = f'{model.__name__}-{digest[:12]}'
-        timer.issue_sealed_forecast(args.ledger_dir, name, model, 'SIM', past,
-                                    {'target_utc': timer.parse_utc(t), 'anchor': price, 'band_lo': low, 'band_hi': high},
-                                    now_utc=timer.parse_utc(a) + HOUR, horizon=h)
-        timer.settle_ledger(args.ledger_dir, name, 'SIM', p, now_utc=end, horizon=h)
-        seed_demo_executions(args, name, h, end)
+        for filename, note in models:
+            model, digest = model_file(HERE / filename)
+            attach_notes(args, HERE / filename, model, digest)
+            options = argparse.Namespace(horizon=h, warmup_days=7, points=60, note=note, runs_dir=args.runs_dir)
+            save_run(options, model, digest, [p], timer.parse_utc(a) if quantum else end, 'Synthetic replay')
+            if not quantum and filename != DEMO_MODELS[-1][0]:
+                continue
+            # Reserve the third-last target so even the standard demo's order has time to settle.
+            name = f'{model.__name__}-{digest[:12]}'
+            timer.issue_sealed_forecast(args.ledger_dir, name, model, 'SIM', past,
+                                        {'target_utc': timer.parse_utc(t), 'anchor': price, 'band_lo': low, 'band_hi': high},
+                                        now_utc=timer.parse_utc(a) + HOUR, horizon=h)
+            timer.settle_ledger(args.ledger_dir, name, 'SIM', p, now_utc=end, horizon=h)
+            if not quantum:
+                seed_demo_executions(args, name, h, end)
 
 
 def iso(bar):
@@ -1067,6 +1073,7 @@ def main(argv=None):
         if name == 'serve':
             p.add_argument('--port', type=int, default=8765)
             p.add_argument('--demo', action='store_true', help='Offline synthetic workspace (ignores both directory flags)')
+            p.add_argument('--qiskit', action='store_true', help='With --demo, compare local circuit and hybrid forecasts')
             p.add_argument('--open', action='store_true', help='Open the local browser')
             p.add_argument('--bind', default='127.0.0.1',
                            help='Interface to listen on. Keep 127.0.0.1; in a container use 0.0.0.0 and publish the port '
@@ -1104,6 +1111,8 @@ def main(argv=None):
         if name == 'settle':
             p.add_argument('--track', required=True, help='Model ID from forward output, without the _h4 suffix')
     args = cli.parse_args(argv)
+    if args.command == 'serve' and args.qiskit and not args.demo:
+        cli.error('--qiskit requires --demo; use --model for eval and forward')
     if getattr(args, 'fee_bps', None) is not None and not (math.isfinite(args.fee_bps) and args.fee_bps >= 0):
         cli.error('Use a non-negative --fee-bps')
     def tracked(command):
