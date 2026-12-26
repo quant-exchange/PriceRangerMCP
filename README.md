@@ -187,6 +187,12 @@ graded), [`lab_quantile.md`](lab_quantile.md) (regime quantiles) and [`lab_trend
 - **Your Candidate Model (blue band):** Every time you or your LLM edits a Python model and runs
   `eval`, Model Lab records a new attempt in the **Attempt Timeline** with its file SHA-256 hash
   and compares it on the **exact same historical receipts**.
+- **Model badges:** The illustration at the top of each attempt identifies the candidate, not
+  the band it is trying to beat. Select a row to learn how that family works. Untagged attempts,
+  including older runs, use a labeled guess from the model filename or show **Custom**.
+  In a new model, set `MODEL_FAMILY = "tree"` at module level to declare the family explicitly.
+  Choices: `tree`, `neural`, `quantum` (simulation), `quantum_hybrid`, `ml`, `statistical`,
+  `rules`, `ensemble`, `custom`. Like any edit to a model file, this starts a new model hash.
 - **Two Rules to Earn a `PASS`:**
   1. **Lower Winkler 90% Interval Score (`vs band > 0%`):** rewards tight bands, heavily penalizes
      misses (crimson dots on the chart).

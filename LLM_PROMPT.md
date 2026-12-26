@@ -121,6 +121,10 @@ Return positive finite bounds with `lo < live_anchor < hi`. Model scripts are or
 local Python**, not sandboxed plugins. Do not fetch future data, read another model's outcomes, or
 send your code, token, or prices anywhere. Use an isolated environment for unfamiliar code.
 
+For a new model, declare its Attempt Timeline badge with a module-level `MODEL_FAMILY`, e.g.
+`MODEL_FAMILY = "neural"`. Choose `tree`, `neural`, `quantum` (simulation), `quantum_hybrid`,
+`ml`, `statistical`, `rules`, `ensemble` or `custom`. Do not edit a sealed model just to label it.
+
 `receipts_payload['bars']` holds `[bar_utc, close]` pairs; `receipts_payload['ohlcv']` holds the same
 bars as `[bar_utc, open, high, low, close, volume]` (see `ohlcv_columns`). Both stop strictly before
 the anchor bar. Older receipt files may lack `ohlcv`: fall back to `bars`.
