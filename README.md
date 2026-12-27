@@ -33,7 +33,12 @@ The Lab opens a private page on your computer. If it doesn't open automatically,
 printed in the terminal. Everything in this demo is synthetic, including the account reports.
 Press **Ctrl+C** to stop the server and discard the temporary demo.
 
-**Want to build a model?** Select **Build a model → Copy prompt**. Paste it into your coding
+![Model Lab: search and manage replays, compare scores and coverage, then inspect a highlighted miss](docs/img/model_lab_step1_replay.webp)
+
+*4-hour synthetic example. Regime quantiles caught 55 of 60 closes. The 8.62% improvement
+is a lower forecast score, not a trading return.*
+
+**Want to build a model?** Select [**Build a model → Copy prompt**](docs/img/model_lab_recipe.webp). Paste it into your coding
 assistant in the Lab folder to compare 12 vs. 24 recent returns on the same synthetic data.
 The prompt contains no workspace data. The browser doesn't run Python or send anything to an AI.
 The bundled demo stays separate from your editor experiments.
@@ -197,9 +202,7 @@ graded), [`lab_quantile.md`](lab_quantile.md) (regime quantiles) and [`lab_trend
 
 ### Step 1: Iterate with Your LLM & Beat the 90% Band
 
-![Model Lab: choose a replay, check its score and coverage, then inspect a highlighted miss](docs/img/model_lab_step1_replay.webp)
-
-*Shown on 4H offline synthetic mock data (`SIM`).*
+[Open the 4-hour replay screenshot](docs/img/model_lab_step1_replay.webp) · Synthetic prices (`SIM`)
 
 **What you're looking at (in plain English):**
 - **The Bar to Beat (amber band):** PriceRanger's published **90% persistence band**: how far price
@@ -263,37 +266,39 @@ python priceranger_lab.py manage delete --track TRACK_ID --yes
 Track IDs include `@band` and `_h4` when applicable. The state file is
 `forward_ledger/.lab-lifecycle.json`; back it up with the ledger. Keep the dashboard URL private.
 
-### Step 2: ROI % Goal, Stop-Out Risk & When to Cancel Exchange Limit Orders
+### Step 2: Test costs, entries and stops in the Planner
 
-![Model Lab Step 2: Strategy, Stop-Out and Limit-Order Planner](docs/img/model_lab_step2_planner.webp)
+![Planner settings, simulated price ladder and side-by-side replay results for the model and benchmark](docs/img/model_lab_step2_planner.webp)
 
-*Shown on 4H offline synthetic mock data (`SIM`) at a `0.15%` ROI target.*
+**A forecast can pass while a strategy loses.** In this 4-hour synthetic example, Regime
+quantiles passed the forecast checks. But only **16 of 60** simulated entries filled, and
+**18.75%** of those won, below the median **89.40%** needed to break even.
 
-Before you ever wire a model to an exchange or broker, **Section 06** juxtaposes your buy-to-sell
-(or sell-to-buy) ROI goal directly against your model's 90% range:
-- **Order Ladder:** maps your **Take-Profit**, **Passive Limit Entry** (Market, 35%, 65%, or 100%
-  to the band edge), **Anchor**, **Chase-Cancel**, and **Stop-Out** prices on one chart.
-- **Stay-in-the-Game Survival Math:** computes the exact **Breakeven Win Rate** (net of round-trip
-  fees), **Risk: Reward ratio**, and **Max Position Size** needed to survive **5 consecutive
-  stop-outs** inside your max drawdown budget.
-- **Explicit Exchange Limit-Order Cancel Rules:**
-  - **`CANCEL · CHASE`**: cancel an unfilled resting limit if price runs away without filling you.
-  - **`CANCEL · EXPIRY`**: cancel any unfilled limit **5 minutes before bar close** so stale orders
-    never fill in the next volatility regime.
-  - **`STOP-OUT · CANCEL TP`**: if the stop-out level breaches, cancel the resting take-profit and
-    exit immediately.
-  - **`REPLACE · NEW SEAL`**: cancel and replace resting limits when the next horizon seal shifts
-    the band by more than `0.15%`.
-- **Replay Comparison Table:** compares your model's band vs. the published 90% band on fills,
-  cancelled unfilled orders, stop-outs, win rate vs. breakeven needed, net bps, and max drawdown.
+Open **Planner** (06 / Strategy). Change one setting at a time:
+
+| Setting | What to watch |
+| --- | --- |
+| Side and ROI goal | The ladder shows the direction and target move before costs. |
+| Entry and Stop-out | Compare market vs. limit entries. Check fills, cancellations and stop-outs. |
+| RT cost (bps) | Raise round-trip costs from 2 to 10 basis points. Compare break-even win rate and average net per trade. |
+| Max DD budget (%) | See how the sizing estimate splits a drawdown budget across five consecutive stops. This is not a loss guarantee. |
+
+Read **Model** and **Benchmark** side by side under the same assumptions. The planner
+estimates fills from closing prices, not actual executions. Changing settings never
+places orders, changes the forecast score or rewrites a seal.
 
 ---
 
 ### Step 3: Seal Predictions on the Local SHA-256 Forward Clock
 
-![Model Lab Step 3: Local SHA-256 Forward Clock](docs/img/model_lab_step3_clock.webp)
+![Forward clock with a settled synthetic forecast, track controls and local checksum details](docs/img/model_lab_step3_clock.webp)
 
-*Shown on 4H offline synthetic mock data (`SIM`).*
+*One settled 4-hour synthetic forecast (`SIM`), not proof of a market edge.*
+
+Open **Forward test** to see when the forecast was recorded and how it settled.
+**Pause track** stops new seals for the linked model version, benchmark and horizon.
+**Resume track** allows the next eligible forecast from an updated watcher.
+**Retire track** is permanent. [See what happens to linked replays](#keep-your-workspace-tidy).
 
 Once a model clears historical replay, put it on the **Local SHA-256 Forward Clock**:
 - Before the next 1H or 4H bar closes, Model Lab writes a **write-once JSON seal** with a 64-char
@@ -345,8 +350,8 @@ return {"lo": lo, "hi": hi, "trade": {"side": "long", "entry": None, "take_profi
   the same timing and settlement; only the sealed forward record is evidence.
 
 [`lab_trend_trade.py`](lab_trend_trade.py) is a worked example with notes: a range from each hour's
-high and low, and a trend-following trade. It shows the contract, not an edge. The Step 3 screenshot
-above shows a sealed order, its settlement after costs and the strategy proof on the forward clock.
+high and low, and a trend-following trade. It shows the contract, not an edge. Unlike the
+forecast-only example in Step 3, this model also records a simulated strategy result after costs.
 
 ---
 
