@@ -43,8 +43,9 @@ Two contract details catch most first models:
    index and MCP `list_assets`; the UI reports the time of this check, not an always-on entitlement.
 2. Run `python priceranger_lab.py serve` (or **Tasks: Run Task → Model Lab: member workspace**).
    Open the printed **private loopback URL** in a browser or VS Code's **Simple Browser: Show**.
-   In Remote SSH, forward that port **privately** to localhost. The server is read-only and
-   needs no member token; restart it to invalidate the private URL. Keep that URL private too.
+   In Remote SSH, forward that port **privately** to localhost. The server needs no member token.
+   Anyone with its private URL can manage the local workspace unless started with `serve --read-only`.
+   Restart it to invalidate the URL.
 3. In a second terminal in the same folder run the commands below. Replace `YYYY-MM-DD` with
    your **exclusive UTC development cutoff**. Preserve your organization's holdout. Use only data
    licensed for the intended evaluation or training. The supplied quantile example fits on
@@ -187,6 +188,11 @@ A model may also return a trading rule beside its band, which the Lab seals and 
   breaches and diagnostics (`eval` prints the scores only). `lab_runs/events.jsonl` records CLI
   milestones and optional `note` events. Any editor can drive this contract. The Lab doesn't
   inspect or transmit IDE chats.
+- **Workspace management:** `manage list` shows replay and track IDs. Preview `manage archive`,
+  `manage restore` or `manage delete` with `--run ID` or `--track ID`. Only add `--yes` after
+  explicit approval. Delete permanently hides an entry but never erases evidence or lowers the
+  proof threshold. Archiving the last active replay pauses new seals on that exact version, band
+  and horizon across assets. Do not change the lifecycle file directly or bypass a retired track.
 - **Forward evidence:** the Lab pools a track's settled grades by UTC day and reports days better
   than the published band and a day-level t statistic; for trades, days with a positive mean net
   return and the same t. Every `eval` run counts as an attempt, as does a forward track of a model
@@ -196,7 +202,8 @@ A model may also return a trading rule beside its band, which the Lab seals and 
 - **Forward:** `forward_ledger/<model>-<entry-hash>[_h4]/{issues,settlements,trades}/<ASSET>/`
   is the original timer format. A changed entry file gets a new track. Changes to **imports,
   weights or environment** aren't in that entry hash: version your whole model separately.
-  `serve --ledger-dir PATH` also watches pre-existing starter-timer ledgers without modifying them.
+  `serve --ledger-dir PATH` also watches pre-existing starter-timer ledgers. Their unversioned
+  tracks are separate from Lab replays. Restart older watchers with updated code to honor pauses.
   Each settlement and trade must pass its own checksum and link to a verified issue. 4H score
   totals exclude overlapping targets; trade totals exclude overlapping fills. Keep the runner going to build a prospective record.
 - **Strategy & limit-order planner:** Section 05 of the Lab UI juxtaposes a buy/sell ROI % goal,

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PriceRanger Model Lab: read-only local dashboard and provider-neutral model CLI."""
+"""PriceRanger Model Lab: local workspace dashboard and provider-neutral model CLI."""
 from __future__ import annotations
 
 import argparse
@@ -154,6 +154,85 @@ def event(args, kind, message, **metadata):
     append_json(args.runs_dir / 'events.jsonl', {
         'schema': 1, 'at': timer.utc_now().isoformat(), 'event': kind,
         'message': message, **metadata})
+
+
+def model_key(name, digest, band):
+    return f'{name}-{digest[:12]}' + (f'@{band}' if band else '')
+
+
+def run_track(run):
+    return timer.ledger_key(model_key(run['model'], run['model_sha256'], run.get('band')), run['horizon'])
+
+
+def require_active(ledger, track):
+    status = timer.track_status(ledger, track)
+    if status != 'active':
+        raise ValueError(f'{track} is {status}; cannot add a replay to this track')
+
+
+def workspace_index(args):
+    """Resolve IDs from saved evidence, never from a path supplied by a browser."""
+    history = args.runs_dir / 'history.jsonl'
+    runs = {}
+    if history.exists():
+        with history.open(encoding='utf-8') as stream:
+            for line in stream:
+                run = json.loads(line)
+                if run['schema'] != 1 or run['id'] in runs:
+                    raise ValueError('Invalid or duplicate replay in history')
+                runs[run['id']] = run_track(run)
+    tracks = set(runs.values())
+    for directory in args.ledger_dir.glob('*/issues'):
+        name = directory.parent.name
+        if name not in tracks and (path := next(directory.glob('*/*.json'), None)):
+            issue = timer.verify_sealed(path)
+            if timer.ledger_key(issue['model'], issue.get('horizon_hours', 1)) != name:
+                raise ValueError('Ledger namespace mismatch')
+            tracks.add(name)
+    return runs, tracks
+
+
+def manage(args, action, *, run_id=None, track=None, confirm=False):
+    """Only the lifecycle index changes. All original attempts continue to count toward proof."""
+    if action not in ('list', 'archive', 'restore', 'delete'):
+        raise ValueError('Unknown management action')
+    if action != 'list' and (bool(run_id) == bool(track) or not isinstance(run_id or track, str)):
+        raise ValueError('Choose exactly one replay ID or track')
+    with timer.lifecycle_lock(args.ledger_dir):
+        index, known = workspace_index(args)
+        state = timer.lifecycle(args.ledger_dir)
+        rows, tracks = state['runs'], state['tracks']
+        if action == 'list':
+            return {'runs': [{'id': key, 'track': name, 'status': rows.get(key, 'active')}
+                             for key, name in index.items() if rows.get(key) != 'deleted'],
+                    'tracks': {name: tracks.get(name, 'active') for name in sorted(known)
+                               if tracks.get(name) != 'deleted'}}
+        if run_id:
+            track = index.get(run_id)
+        if track not in known:
+            raise ValueError('Unknown replay or track in this workspace')
+        linked = [key for key, name in index.items() if name == track]
+        before = rows.get(run_id, 'active') if run_id else tracks.get(track, 'active')
+        if before == 'deleted' or tracks.get(track) == 'deleted':
+            raise ValueError('Deleted entries cannot be restored')
+        if (action == 'restore' and before != 'archived') or (action == 'archive' and before != 'active'):
+            raise ValueError(f'Cannot {action} an {before} entry')
+        targets = [run_id] if run_id else [key for key in linked if rows.get(key) != 'deleted']
+        for key in targets:
+            if action == 'restore':
+                rows.pop(key, None)
+            else:
+                rows[key] = 'archived' if action == 'archive' else 'deleted'
+        if action == 'restore' or any(key not in rows for key in linked):
+            tracks.pop(track, None)
+        elif action == 'archive' or any(rows[key] == 'archived' for key in linked):
+            tracks[track] = 'archived'
+        else:
+            tracks[track] = 'deleted'
+        if confirm:
+            write_json(args.ledger_dir / timer.LIFECYCLE, state)
+        return {'action': action, 'confirmed': confirm, 'track': track, 'replays': len(targets),
+                'track_status': tracks.get(track, 'active')}
 
 
 def read_index(token, horizon):
@@ -506,14 +585,18 @@ def save_run(args, model, digest, payloads, end, source, measured=None):
            **({'costs': costs} if measured is not None else {}),
            # Graded against this library band instead of the published baseline.
            **({'band': args.band} if getattr(args, 'band', None) else {})}
-    # A CLI publishes one complete JSONL event only after all assets were evaluated.
-    append_json(args.runs_dir / 'history.jsonl', run)
+    # A concurrent retirement must not let an evaluation revive the track.
+    ledger = getattr(args, 'ledger_dir', args.runs_dir.parent / 'forward_ledger')
+    with timer.lifecycle_lock(ledger):
+        require_active(ledger, run_track(run))
+        append_json(args.runs_dir / 'history.jsonl', run)
     event(args, 'eval.completed', f'{model.__name__}: {len(all_rows)} paired targets graded.', run_id=run['id'])
     return run
 
 
 def eval_live(args):
     model, digest = model_file(args.model)
+    require_active(args.ledger_dir, timer.ledger_key(model_key(model.__name__, digest, args.band), args.horizon))
     warn_notes(attach_notes(args, args.model, model, digest))
     measured = bot_costs(args) if args.costs_from else None
     token = timer.resolve_token()
@@ -532,7 +615,17 @@ def eval_live(args):
 def forward_tick(args, model, key, digest, token):
     checked = types.SimpleNamespace(predict_live=lambda *inputs: checked_predict(model, *inputs))
     band = getattr(args, 'band', None)
+    namespace = timer.ledger_key(key, args.horizon)
     for sym in args.assets:
+        status = timer.track_status(args.ledger_dir, namespace)
+        if status != 'active':
+            settled = 0
+            if timer.pending(args.ledger_dir, namespace, sym):
+                settled = timer.settle_ledger(args.ledger_dir, key, sym, receipts(sym, args.horizon, token),
+                                              horizon=args.horizon)
+            print(json.dumps({'model': key, 'sha256': digest, 'asset': sym, 'horizon': args.horizon,
+                              'issue': status, 'new_settlements': settled}), flush=True)
+            continue
         p = receipts(sym, args.horizon, token, band)
         # Settled closes do not depend on the band, and a library band has no row for a target it did not seal.
         settled = timer.settle_ledger(args.ledger_dir, key, sym, receipts(sym, args.horizon, token) if band else p,
@@ -552,15 +645,18 @@ def forward_tick(args, model, key, digest, token):
 
 def forward(args):
     model, digest = model_file(args.model)
-    warn_notes(attach_notes(args, args.model, model, digest))
     # A track against a library band is kept apart from the same model's track against the baseline.
-    key = f'{model.__name__}-{digest[:12]}' + (f'@{args.band}' if args.band else '')
+    key = model_key(model.__name__, digest, args.band)
+    namespace = timer.ledger_key(key, args.horizon)
+    if timer.track_status(args.ledger_dir, namespace) == 'active':
+        warn_notes(attach_notes(args, args.model, model, digest))
     token = timer.resolve_token()
     private_dir(args.ledger_dir)
     while True:
         forward_tick(args, model, key, digest, token)
         ingest_reports(args)
-        if not args.watch:
+        if not args.watch or (timer.track_status(args.ledger_dir, namespace) == 'deleted'
+                              and not any(timer.pending(args.ledger_dir, namespace, sym) for sym in args.assets)):
             break
         time.sleep(60 * args.interval_minutes)
 
@@ -644,7 +740,7 @@ def verified(path, stamp, size):
 
 
 def inventory(runs, ledger, executions=None):
-    paths = [runs / 'history.jsonl', runs / 'connection.json', runs / 'events.jsonl']
+    paths = [runs / 'history.jsonl', runs / 'connection.json', runs / 'events.jsonl', ledger / timer.LIFECYCLE]
     paths.extend(sorted((runs / 'notes').glob('*.md')))
     for kind in ('issues', 'settlements', 'trades'):
         paths.extend(sorted(ledger.glob(f'*/{kind}/*/*.json')))
@@ -673,7 +769,10 @@ def snapshot(runs, ledger, files, demo=False, executions=None):
     state = {'demo': demo, 'runs': [], 'connection': {}, 'events': [], 'clocks': [], 'tracks': {}, 'notes': {},
              'errors': [], 'executions': {'bots': {}, 'errors': []}}
     issues, settled, traded = {}, {}, {}
+    lifecycle = timer.lifecycle(ledger)
     for path, stamp, size in files:
+        if path == ledger / timer.LIFECYCLE:
+            continue
         try:
             if path in (runs / 'history.jsonl', runs / 'events.jsonl'):
                 with path.open(encoding='utf-8') as f:
@@ -686,6 +785,9 @@ def snapshot(runs, ledger, files, demo=False, executions=None):
                                 state['events'].append(run)
                             else:
                                 backfill_split(run)
+                                run['track'] = run_track(run)
+                                run['status'] = lifecycle['runs'].get(run['id'], 'active')
+                                run['track_status'] = lifecycle['tracks'].get(run['track'], 'active')
                                 if 'model_family' not in run:
                                     run['model_family'] = infer_family(str(run['model']))
                                     run['family_inferred'] = True
@@ -764,6 +866,7 @@ def snapshot(runs, ledger, files, demo=False, executions=None):
                            'trade': issue.get('trade'), 'fee_bps': issue.get('fee_bps_per_side'),
                            'trade_result': compact_trade(t) if t else None})
         state['clocks'].append({'model': namespace, 'asset': asset, 'horizon': h, 'sealed': len(pairs),
+                                'status': lifecycle['tracks'].get(namespace, 'active'),
                                 'settled': sum(s is not None for _, s, _ in pairs), 'graded': len(graded),
                                 'vs_band_pct': 100 * (1 - sum(s['model_score'] for s in graded) / b) if b else None,
                                 'coverage_pct': 100 * statistics.fmean(s['model_covered'] for s in graded) if graded else None,
@@ -776,6 +879,7 @@ def snapshot(runs, ledger, files, demo=False, executions=None):
         graded, band = track['graded'], sum(s['band_score'] for s in track['graded'])
         proof = day_proof(track['days'])
         state['tracks'][namespace] = {
+            'status': lifecycle['tracks'].get(namespace, 'active'),
             'assets': track['assets'], 'graded': len(graded),
             'vs_band_pct': 100 * (1 - sum(s['model_score'] for s in graded) / band) if band else None,
             'coverage_pct': 100 * statistics.fmean(s['model_covered'] for s in graded) if graded else None,
@@ -799,7 +903,7 @@ def fingerprint(runs, ledger, executions=None):
         marks.append((str(runs / 'notes'), (runs / 'notes').stat().st_mtime_ns))
     except OSError:
         pass  # No notes directory yet: nothing to fingerprint.
-    for path in (runs / 'history.jsonl', runs / 'connection.json', runs / 'events.jsonl'):
+    for path in (runs / 'history.jsonl', runs / 'connection.json', runs / 'events.jsonl', ledger / timer.LIFECYCLE):
         try:
             st = path.stat()
             marks.append((str(path), st.st_mtime_ns, st.st_size))
@@ -815,6 +919,25 @@ def fingerprint(runs, ledger, executions=None):
         except OSError:
             continue
     return tuple(sorted(marks, key=lambda mark: mark[0]))
+
+
+def dashboard_state(state):
+    """Keep retired evidence in proof and reconciliation, not in the dashboard's model pickers."""
+    deleted = {key for key, track in state['tracks'].items() if track['status'] == 'deleted'}
+    for run in state['runs']:
+        if run['track_status'] == 'deleted':
+            deleted.add(run['track'])
+    deleted_ids = {r['id'] for r in state['runs'] if r['status'] == 'deleted'}
+    state['runs'] = [r for r in state['runs'] if r['id'] not in deleted_ids and r['track'] not in deleted]
+    state['events'] = [e for e in state['events'] if e.get('run_id') not in deleted_ids
+                       and e.get('track', e.get('model')) not in deleted]
+    state['clocks'] = [c for c in state['clocks'] if c['model'] not in deleted]
+    state['tracks'] = {k: v for k, v in state['tracks'].items() if k not in deleted}
+    visible = set(state['tracks']) | {r['track'] for r in state['runs']}
+    for version in {k.split('@')[0].removesuffix('_h4') for k in deleted} - {
+            k.split('@')[0].removesuffix('_h4') for k in visible}:
+        state['notes'].pop(version, None)
+    return state
 
 
 class Feed:
@@ -834,8 +957,8 @@ class Feed:
             return
         files = inventory(self.runs, self.ledger, self.executions)
         if files != self.files:
-            body = json.dumps(snapshot(self.runs, self.ledger, files, self.demo, self.executions),
-                              allow_nan=False).encode()
+            state = snapshot(self.runs, self.ledger, files, self.demo, self.executions)
+            body = json.dumps(dashboard_state(state), allow_nan=False).encode()
             with self.changed:
                 self.body, self.files = body, files
                 self.revision += 1
@@ -863,10 +986,12 @@ def serve(args, demo=False):
         h.strip().lower() for h in str(getattr(args, 'allow_hosts', '') or '').split(',') if h.strip()}
     key = secrets.token_urlsafe(24)
     base = f'/{key}/'
+    read_only = getattr(args, 'read_only', False)
     wordmark = 'pricerangerai-wordmark.png'
     favicon = 'favicon.svg'
     assets = {
-        base: ('text/html; charset=utf-8', (HERE / 'lab_ui.html').read_bytes()),
+        base: ('text/html; charset=utf-8', (HERE / 'lab_ui.html').read_bytes().replace(
+            b'data-manage="off"', b'data-manage="off"' if read_only else b'data-manage="on"', 1)),
         base + wordmark: ('image/png', (HERE / wordmark).read_bytes()),
         base + favicon: ('image/svg+xml', (HERE / favicon).read_bytes()),
     }
@@ -882,10 +1007,46 @@ def serve(args, demo=False):
             self.send_header('Referrer-Policy', 'no-referrer')
             self.send_header('X-Content-Type-Options', 'nosniff')
             self.send_header('Content-Security-Policy', "default-src 'none'; script-src 'unsafe-inline'; "
-                             "style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'")
+                             "style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; base-uri 'none'; "
+                             "form-action 'none'; frame-ancestors 'none'")
             if size is not None:
                 self.send_header('Content-Length', str(size))
             self.end_headers()
+
+        def do_POST(self):
+            host = self.headers.get('Host', '')
+            if self.path != base + 'manage':
+                self.send_error(404)
+                return
+            if (read_only or request_host(host) not in allowed_hosts
+                    or self.headers.get('Origin') not in (f'http://{host}', f'https://{host}')
+                    or self.headers.get('X-Lab-Action') != 'manage'):
+                self.send_error(403)
+                return
+            if self.headers.get_content_type() != 'application/json' or self.headers.get('Transfer-Encoding'):
+                self.send_error(415)
+                return
+            try:
+                length = int(self.headers.get('Content-Length', '0'))
+                if not 0 < length <= 2048:
+                    raise ValueError('Expected a small management request')
+                data = json.loads(self.rfile.read(length))
+                if (not isinstance(data, dict) or data.get('confirm') is not True
+                        or data.get('action') not in ('archive', 'restore', 'delete')
+                        or set(data) not in ({'action', 'confirm', 'run'}, {'action', 'confirm', 'track'})):
+                    raise ValueError('Confirm one replay or track action')
+                result = manage(args, data['action'], run_id=data.get('run'), track=data.get('track'), confirm=True)
+            except (ValueError, TypeError, KeyError, OSError) as err:
+                body = json.dumps({'error': str(err)}).encode()
+                self.send_response(400)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            body = json.dumps(result).encode()
+            self.headers_for('application/json', len(body))
+            self.wfile.write(body)
 
         def do_GET(self):
             if request_host(self.headers.get('Host')) not in allowed_hosts:
@@ -1081,11 +1242,17 @@ def proof(args):
 def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__)
     commands = cli.add_subparsers(dest='command', required=True)
-    for name in ('serve', 'connect', 'eval', 'forward', 'settle', 'note', 'notes', 'proof', 'exec', 'alpaca'):
+    for name in ('serve', 'connect', 'eval', 'forward', 'settle', 'note', 'notes', 'proof', 'exec', 'alpaca', 'manage'):
         p = commands.add_parser(name)
         p.add_argument('--runs-dir', type=Path, default=Path('lab_runs'))
-        if name in ('serve', 'eval', 'forward', 'settle', 'proof', 'exec'):
+        if name in ('serve', 'eval', 'forward', 'settle', 'proof', 'exec', 'manage'):
             p.add_argument('--ledger-dir', type=Path, default=Path('forward_ledger'))
+        if name == 'manage':
+            p.add_argument('action', choices=('list', 'archive', 'restore', 'delete'))
+            target = p.add_mutually_exclusive_group()
+            target.add_argument('--run', help='A replay ID from manage list')
+            target.add_argument('--track', help='Exact track ID from manage list, including @band and _h4 if present')
+            p.add_argument('--yes', action='store_true', help='Confirm this action (otherwise preview only)')
         if name in ('serve', 'eval', 'forward', 'proof', 'exec', 'alpaca'):
             p.add_argument('--exec-dir', type=Path, default=Path('executions'),
                            help='Paper and live bot reports, one folder per bot (see README, "Connect a bot")')
@@ -1102,6 +1269,7 @@ def main(argv=None):
             p.add_argument('--crypto-fee-bps', type=float,
                            help='Alpaca does not attribute crypto fees per order: estimate them at this rate')
         if name == 'serve':
+            p.add_argument('--read-only', action='store_true', help='Disable dashboard workspace changes')
             p.add_argument('--port', type=int, default=8765)
             p.add_argument('--demo', action='store_true', help='Offline synthetic workspace (ignores both directory flags)')
             p.add_argument('--qiskit', action='store_true', help='With --demo, compare local circuit and hybrid forecasts')
@@ -1165,6 +1333,14 @@ def main(argv=None):
         return notes(args)
     elif args.command == 'proof':
         return proof(args)
+    elif args.command == 'manage':
+        try:
+            result = manage(args, args.action, run_id=args.run, track=args.track, confirm=args.yes)
+        except (ValueError, TypeError, KeyError, OSError) as err:
+            cli.error(str(err))
+        print(json.dumps(result, indent=2))
+        if args.action != 'list' and not args.yes:
+            print('Preview only. Repeat with --yes to confirm.', file=sys.stderr)
     elif args.command in ('exec', 'alpaca'):
         if args.command == 'exec' and args.file and not args.bot:
             cli.error('--file needs --bot')
@@ -1183,7 +1359,7 @@ def main(argv=None):
     elif args.command == 'note':
         event(args, 'agent.note', args.message)
     elif args.command == 'settle':
-        if not re.fullmatch(r'[\w-][\w.-]*', args.track):
+        if not re.fullmatch(r'[\w-][\w.-]*(?:@[a-z][a-z0-9_]{1,31})?', args.track):
             cli.error('Use a ledger model ID, not a path')
         tracked(settle)
     elif args.demo:
