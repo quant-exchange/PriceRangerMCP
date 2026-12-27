@@ -1,4 +1,4 @@
-"""Read one permitted research brief. No LLM or broker credentials required."""
+"""Read one permitted brief. Optionally set PRICERANGER_BAND=pulse_qr and PRICERANGER_ASSET=BTC."""
 
 import asyncio
 import json
@@ -21,12 +21,30 @@ async def main():
         identity = json.loads((await client.call_tool('whoami', {})).content[0].text)
         if identity.get('endpoint_profile') != 'analytics':
             raise SystemExit('This example is for the public read-only analytics profile, not the private desk.')
-        result = await client.call_tool('list_assets', {})
-        assets = json.loads(result.content[0].text)['allowed_to_you']
+        band = os.environ.get('PRICERANGER_BAND', 'baseline').strip()
+        asset = os.environ.get('PRICERANGER_ASSET', '').strip().upper()
+        selected = band != 'baseline'
+        result = await client.call_tool('list_assets', {'full': True} if selected else {})
+        catalog = json.loads(result.content[0].text)
+        assets = catalog['allowed_to_you']
         if not assets:
             raise SystemExit('This token has no asset access. Check MCP Access in Settings.')
-        result = await client.call_tool('get_agent_brief', {'asset': assets[0], 'compact': True})
-        print(json.dumps(json.loads(result.content[0].text), indent=2))
+        if selected:
+            library = catalog.get('band_library') or {}
+            entry = next((b for b in library.get('bands', []) if b['id'] == band), None)
+            if not entry:
+                raise SystemExit('Requested band unavailable. Check list_assets(full=true).')
+            assets = [s for s in assets if s in entry['assets']['1']]
+        if not assets or (asset and asset not in assets):
+            raise SystemExit('No permitted asset for this selection. Check list_assets(full=true).')
+        args = {'asset': asset or assets[0], 'compact': True}
+        if selected:
+            args['band'] = band
+        result = await client.call_tool('get_agent_brief', args)
+        brief = json.loads(result.content[0].text)
+        if selected and ((brief.get('band') or {}).get('id') != band or brief.get('asset') != args['asset']):
+            raise SystemExit('Unexpected forecast identity; refusing a substitute brief.')
+        print(json.dumps(brief, indent=2))
 
 
 if __name__ == '__main__':

@@ -648,8 +648,22 @@ PriceRanger also hosts other bands beside it, each run on PriceRanger's infrastr
 clock every hour. That is the **band library**. Once your model beats the baseline, a library band is the next
 band to beat, and you can build and seal against it without running anything yourself.
 
+**One selection across interfaces.** Choose **Forecast band** on the [member dashboard](https://priceranger.ai/dashboard)
+or [open BTC with Pulse-QR selected](https://priceranger.ai/dashboard/btc?band=pulse_qr).
+For MCP, call `list_assets` with `{"full": true}`. Check `band_library.bands` for an ID and its
+permitted `assets["1"]`, then call `get_range_forecast`, `get_agent_brief` or `get_price_ladder`
+with `{"asset":"BTC","band":"pulse_qr"}`. The batch brief accepts `band` too. Omit `band` to
+keep the original view. The selection is per request, not a change to your token.
+
+Pulse-QR currently publishes the **1H 90% closing interval only**. Its ladder has just the two
+Stretch bounds. No Typical, Rare, touch probabilities or fill estimates are implied. Check
+`available` and `reason` on MCP (REST returns 404 without a current seal). A `fallback` row
+explicitly copied persistence. Never substitute yesterday's row or another model's ladder.
+
 ```bash
 curl -H "Authorization: Bearer $PRICERANGER_TOKEN" https://priceranger.ai/api/band-library      # the bands and their proof
+curl -H "Authorization: Bearer $PRICERANGER_TOKEN" "https://priceranger.ai/api/band-live/BTC?band=pulse_qr&horizon=1"
+curl -H "Authorization: Bearer $PRICERANGER_TOKEN" "https://priceranger.ai/api/band-receipts/BTC?band=pulse_qr&horizon=1"
 python priceranger_lab.py eval    --model my_model.py --assets BTC,NVDA --horizon 1 --end 2026-12-16 --band pulse_qr
 python priceranger_lab.py forward --model my_model.py --assets BTC,NVDA --horizon 1 --band pulse_qr --watch
 ```
@@ -666,8 +680,7 @@ python priceranger_lab.py forward --model my_model.py --assets BTC,NVDA --horizo
   same token serves both.
 - **Tracks are kept apart.** A forward track against a library band is named `MODEL-<hash>@BAND`, and its seals
   record the band, so a result against one band is never read as a result against another.
-- **A library band follows the baseline.** It builds on the published band, so it is sealed after it: usually 5
-  to 10 minutes into the hour for crypto and about 25 for stocks, and it reaches the API a few minutes later.
+- **A library band follows the baseline.** It can seal partway through the hour and reach the API a few minutes later.
   Until then `forward` reports `no_live_band` and tries again on its next tick. A band has receipts only from the
   hour its own clock started.
 
@@ -705,6 +718,8 @@ compact `get_agent_brief` payload with live range levels, coverage, and warnings
 
 ```bash
 python priceranger_mcp_quickstart.py
+# Or request the current 1H interval on a permitted market (macOS/Linux):
+PRICERANGER_BAND=pulse_qr PRICERANGER_ASSET=BTC python priceranger_mcp_quickstart.py
 ```
 
 Use `https://priceranger.ai/mcp` without a trailing slash. A personal token needs only an

@@ -58,8 +58,12 @@ Two contract details catch most first models:
    python priceranger_lab.py forward --model lab_quantile.py --assets BTC,ETH --horizon 4
    ```
 
-4. `forward` checks accepted receipts for settlements and calls MCP `get_range_forecast` and the
-   shipped SHA-256 timer to issue once, before its deadline. No available band or a missed
+4. `forward` checks accepted receipts for settlements and uses MCP `get_range_forecast` by default.
+   For a library benchmark, use `--band pulse_qr --horizon 1` on both `eval` and `forward`;
+   the Lab loads its sealed row from REST. To inspect it via MCP, check `list_assets(full=true)`
+   and pass `band="pulse_qr"` to `get_range_forecast` with an offered asset. Check `available`
+   and `fallback`; never infer other ladder rungs. The SHA-256 timer issues once before its deadline.
+   No available band or a missed
    cutoff means **no new seal**. Repeat later to settle, even if the market is closed, or add
    `--watch --interval-minutes 15` to keep running locally. Stop with Ctrl+C. A checksum is a
    local integrity check, **not an independent timestamp or a hosted submission**.
