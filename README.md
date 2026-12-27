@@ -33,20 +33,27 @@ The Lab opens a private page on your computer. If it doesn't open automatically,
 printed in the terminal. Everything in this demo is synthetic, including the account reports.
 Press **Ctrl+C** to stop the server and discard the temporary demo.
 
-**Prefer a guide?** Give [START.md](START.md) to your coding assistant and say,
+**Want to build a model?** Select **Build a model → Copy prompt**. Paste it into your coding
+assistant in the Lab folder to compare 12 vs. 24 recent returns on the same synthetic data.
+The prompt contains no workspace data. The browser doesn't run Python or send anything to an AI.
+The bundled demo stays separate from your editor experiments.
+
+**Prefer a guided tour?** Give [START.md](START.md) to your coding assistant and say,
 “Walk me through the offline demo. Explain one miss and show me what changes when fees rise.”
 In VS Code you can also use **Tasks: Run Task → Model Lab: synthetic demo**.
 
 ## Three things to try
 
-1. **Learn what a good forecast looks like.** In **02 / Iterations**, select **Recent volatility**.
-   Read **Plain English**, then **The math**. A 90% band aims to contain about 9 out of 10
+1. **Learn what a good forecast looks like.** Choose **4 hours**, then **Models → Recent volatility**
+   against **Baseline**. Open **Notes** and read **Plain English**, then **The math**.
+   A 90% band aims to contain about 9 out of 10
    future **closing prices**. It says nothing about the path between now and the close.
 2. **Challenge the model.** Select **Regime quantiles** on the same horizon. In **03 / Walk-forward
    replay**, compare its interval score and coverage. Lower scores reward tighter ranges but
    penalize misses. A replay pass needs a lower score than the benchmark **and** 88–92% coverage.
-   A replay is a reason to test on future data, not proof that the model will keep winning.
-3. **Check a bot assumption.** In **06 / Strategy**, change **RT cost (bps)** from `2` to `10`
+   Use **Next miss** below the chart to see the actual close, how far outside it landed, and
+   what each range scored. A replay is not proof that the model will keep winning.
+3. **Check a bot assumption.** Open **Planner** and change **RT cost (bps)** from `2` to `10`
    (0.02% to 0.10% for a round trip). Watch the break-even win rate rise while the forecast
    stays the same. The planner uses simulated fills. To check actual fees and slippage, compare
    [your bot's own reports with its sealed forecasts](#the-full-feedback-loop-from-model-to-market-and-back).
@@ -190,7 +197,7 @@ graded), [`lab_quantile.md`](lab_quantile.md) (regime quantiles) and [`lab_trend
 
 ### Step 1: Iterate with Your LLM & Beat the 90% Band
 
-![Model Lab Step 1: Attempt Timeline and 90% Walk-Forward Replay](docs/img/model_lab_step1_replay.webp)
+![Model Lab: choose a replay, check its score and coverage, then inspect a highlighted miss](docs/img/model_lab_step1_replay.webp)
 
 *Shown on 4H offline synthetic mock data (`SIM`).*
 
@@ -199,8 +206,10 @@ graded), [`lab_quantile.md`](lab_quantile.md) (regime quantiles) and [`lab_trend
   normally moves over the next 1H or 4H based on current volatility. If your model can't beat this
   simple benchmark, it has no forecasting edge.
 - **Your Candidate Model (blue band):** Every time you or your LLM edits a Python model and runs
-  `eval`, Model Lab records a new attempt in the **Attempt Timeline** with its file SHA-256 hash
-  and compares it on the **exact same historical receipts**.
+  `eval`, Model Lab records a new attempt in **02 / Iterations** with its file SHA-256 hash.
+  Search by model, note, family, version or benchmark within the current asset and forecast length.
+  Search narrows the list; select a row to change the replay. Expand **Scores, version & comparison**
+  for the raw scores and a comparison when an older replay has identical receipts.
 - **Model badges:** The illustration at the top of each attempt identifies the candidate, not
   the band it is trying to beat. Select a row to learn how that family works. Untagged attempts,
   including older runs, use a labeled guess from the model filename or show **Custom**.
@@ -376,23 +385,23 @@ flowchart LR
   E -. "what happened: alpaca sync or exec ingest" .-> F
 ```
 
-![The Your loop strip at the top of the Model Lab: six steps for one model track, from Connect to Trade, and the full loop on one line](docs/img/model_lab_loop.webp)
+![Data and workflow: connection, model, replay, seals, forward proof and optional account evidence](docs/img/model_lab_loop.webp)
 
-*Shown with the demo's synthetic data and synthetic paper bot.*
+*Shown with synthetic forecast data.*
 
-**On the dashboard.** The strip at the top of the Lab follows the model track picked in panel 04, on the current
+**Open Data & workflow** for sources, activity and the full loop. It follows the selected replay or the track picked in panel 04, on the current
 asset and horizon. A step lights up once its evidence exists: mint when it favours the model, red when it does
 not, amber while it waits on time or fills. A model that returns trades is judged on its trades, an interval model
-on its intervals. The first step without evidence shows the command that starts it.
+on its intervals. Select a step to jump to its evidence. Account reporting is optional.
 
 | Step | Lights up when | Starts with |
 |---|---|---|
 | **1 · Connect** | REST and MCP both answer for your token (the demo uses simulated data) | `connect` |
 | **2 · Build** | The model behind the track has at least one `eval` attempt | `eval --model your_model.py ...` |
-| **3 · Replay** | The latest attempt's development replay: `PASS`/`MISS` for a band, net per trade for a trade model | `eval` |
+| **3 · Replay** | Selected replay (or the latest matching one for another track): `PASS`/`MISS` for a band, net per trade for a trade model | `eval` |
 | **4 · Seal** | Forecasts (and orders) are sealed in `forward_ledger/<track>/` before their deadline | `forward --watch` |
 | **5 · Prove** | Sealed issues have settled and are graded by UTC day against the attempt-adjusted bar | The clock settles each seal |
-| **6 · Trade** | An account order names one of the track's seals (`client_order_id` `pr-<seal>-entry`, or `seal` in a report) | Your bot, then `alpaca --bot NAME` or `exec ingest` |
+| **6 · Accounts** | An account order names one of the track's seals (`client_order_id` `pr-<seal>-entry`, or `seal` in a report) | Your bot, then `alpaca --bot NAME` or `exec ingest` |
 
 When all six have evidence, the strip reads as one line from seal to account: how many were sealed, settled and
 traded, the fill agreement, entry slippage, shortfall against the clock and net per trade.
@@ -579,8 +588,8 @@ python priceranger_lab.py proof
 
 Full rules, leakage guardrails, and file schemas are documented in [`LLM_PROMPT.md`](LLM_PROMPT.md).
 
-**Your loop, at the top of the dashboard.** One strip follows a model track through Connect, Build, Replay, Seal,
-Prove and Trade, and names the command for the next step: see
+**Data & workflow** follows a model track through Connect, Build, Replay, Seal,
+Prove and optional Accounts: see
 [The Full Feedback Loop](#the-full-feedback-loop-from-model-to-market-and-back).
 
 ### 5. Close the Loop: Paper and Live Accounts (Alpaca First, Any Venue)

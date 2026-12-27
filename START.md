@@ -61,11 +61,12 @@ It prints a private URL and opens a browser. Then explain what they are looking 
 
 - **The benchmark.** A 90% range aims to contain about 9 of 10 future closing prices. It does
   not predict direction or promise that prices stay inside for the whole interval.
-- **The model's range.** Compare Recent volatility and Regime quantiles in **02 / Iterations**.
-  Pick one miss. Explain how far the close fell outside the range using the numbers, not color alone.
+- **The model's range.** Choose **4 hours → Models**. Compare Recent volatility and Regime quantiles
+  against Baseline in **02 / Iterations**. Use **Next miss** below the chart to explain how far
+  the close fell outside the range using the numbers, not color alone.
 - **The scores.** Compare coverage (the share of closes inside) and interval score (width plus
   a penalty for misses, lower is better). Explain why a tighter range can lose.
-- **Costs.** In section 06, raise RT cost from 2 to 10 basis points. Compare the break-even
+- **Costs.** Open **Planner** (section 06), raise RT cost from 2 to 10 basis points. Compare the break-even
   win rates and explain why the forecast score did not change. This is a simulation.
 - **The attempt count.** Every experiment is counted, because twenty attempts will produce one that
   looks good by luck.
