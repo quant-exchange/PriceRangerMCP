@@ -25,6 +25,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import lab_execution as ex
+import lab_fees
 
 URLS = {'paper': 'https://paper-api.alpaca.markets', 'live': 'https://api.alpaca.markets'}
 SEALED_ORDER = re.compile(r'pr-([0-9a-f]{64})-(entry|exit)(?:-[\w.-]{1,40})?')
@@ -206,7 +207,25 @@ def events_for(order, bot, account, role, trade_id, seal, reason, crypto_fee_bps
     return events
 
 
-def sync(root, bot, account=None, days=7, crypto_fee_bps=None, env=None, opener=urllib.request.urlopen, now=None):
+def activities(base, since, auth, opener):
+    params = {'activity_types': 'FILL,CFEE,FEE', 'after': since, 'direction': 'asc', 'page_size': 100}
+    tokens = set()
+    while True:
+        batch = get(base, '/v2/account/activities', params, auth, opener)
+        if not isinstance(batch, list) or not all(isinstance(item, dict) for item in batch):
+            raise ValueError('Expected a page of Alpaca activities')
+        yield from batch
+        if len(batch) < params['page_size']:
+            return
+        token = batch[-1].get('id')
+        if not token or token in tokens:
+            raise ValueError('Alpaca activity pagination stalled')
+        tokens.add(token)
+        params['page_token'] = token
+
+
+def sync(root, bot, account=None, days=7, crypto_fee_bps=None, env=None, opener=urllib.request.urlopen, now=None,
+         fees_only=False):
     """Read the account's finished orders from the last `days` and ingest them under `bot`."""
     account = account or default_account(env)
     if account not in URLS:
@@ -222,11 +241,18 @@ def sync(root, bot, account=None, days=7, crypto_fee_bps=None, env=None, opener=
     state_path = directory / STATE
     try:
         state = json.loads(state_path.read_text())
-    except (OSError, ValueError):
+    except FileNotFoundError:
         state = {}
     if state.get('account', account) != account:
         raise ValueError(f'{bot} already reports a {state["account"]} account; use another bot name for {account}')
     since = (now - timedelta(days=days)).strftime('%Y-%m-%dT%H:%M:%SZ')
+    # Include complete activity days even if the closed-order lookback starts mid-session.
+    start = (now - timedelta(days=days + 1)).strftime('%Y-%m-%dT00:00:00Z')
+    new = list(activities(URLS[account], start, auth, opener))
+    with ex.Lock(directory / '.lock'):
+        added = lab_fees.merge(directory, account, new)
+    if fees_only:
+        return {'bot': bot, 'account': account, 'activities_added': added}
     orders = [o for o in closed_orders(URLS[account], since, auth, opener)
               if o.get('asset_class') in CLASSES]
     roles = assign(orders, state)
@@ -239,4 +265,5 @@ def sync(root, bot, account=None, days=7, crypto_fee_bps=None, env=None, opener=
     tmp = directory / f'{STATE}.tmp'
     tmp.write_text(json.dumps(state, sort_keys=True))
     os.replace(tmp, state_path)
-    return {'bot': bot, 'account': account, 'orders': len(orders), 'events': len(events), **counts}
+    return {'bot': bot, 'account': account, 'orders': len(orders), 'events': len(events),
+            'activities_added': added, **counts}

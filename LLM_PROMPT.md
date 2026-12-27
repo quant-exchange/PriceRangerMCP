@@ -93,6 +93,9 @@ When the member asks for a bot (Alpaca by default, or any venue they name):
   commit; the Lab refuses report fields that look like credentials.
 - Judge the bot with `exec report` or the dashboard: fill agreement and shortfall against the clock, entry
   slippage and fees. An account's profit alone does not prove a model, and unsealed trades are not model evidence.
+- Report confirmed, pending and estimated costs separately. Only confirmed closes enter net results or
+  measured costs. For delayed Alpaca fees, use `alpaca --bot NAME --fees-only --days N` to refresh
+  activities without rewriting fills. Never infer a skipped opportunity from a missing order.
 
 ## Model notes: plain English and the math
 

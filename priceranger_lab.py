@@ -29,6 +29,7 @@ from pathlib import Path
 
 import lab_alpaca
 import lab_execution
+import lab_fees
 import starter_forward_timer as timer
 
 HERE = Path(__file__).resolve().parent
@@ -695,6 +696,8 @@ def execution(args):
     if args.action == 'verify':
         problems = [problem for bot in lab_execution.bots(args.exec_dir)
                     if (problem := lab_execution.read_ledger(Path(args.exec_dir) / bot / 'ledger.jsonl')[1])]
+        for bot in lab_execution.bots(args.exec_dir):
+            lab_fees.read(Path(args.exec_dir) / bot)
         print(json.dumps({'bots': lab_execution.bots(args.exec_dir), 'errors': problems}))
         return 1 if problems else 0
     state = snapshot(args.runs_dir, args.ledger_dir, inventory(args.runs_dir, args.ledger_dir, args.exec_dir),
@@ -705,7 +708,11 @@ def execution(args):
 
 def alpaca(args):
     """Read an Alpaca account's finished orders (GET only) and reconcile them like any other bot's reports."""
-    result = lab_alpaca.sync(args.exec_dir, args.bot, args.account, args.days, args.crypto_fee_bps)
+    result = lab_alpaca.sync(args.exec_dir, args.bot, args.account, args.days, args.crypto_fee_bps,
+                             fees_only=args.fees_only)
+    if args.fees_only:
+        print(json.dumps(result))
+        return 0
     event(args, 'exec.alpaca', f'{args.bot} ({result["account"]}): {result["orders"]} finished order(s), '
           f'{result["accepted"]} new event(s), {result["rejected"]} refused.', bot=args.bot)
     print(json.dumps(result))
@@ -745,7 +752,8 @@ def inventory(runs, ledger, executions=None):
     for kind in ('issues', 'settlements', 'trades'):
         paths.extend(sorted(ledger.glob(f'*/{kind}/*/*.json')))
     if executions:
-        for name in ('ledger.jsonl', 'inbox.jsonl', 'rejected.jsonl', '.inbox.offset'):
+        for name in ('ledger.jsonl', 'inbox.jsonl', 'rejected.jsonl', '.inbox.offset', lab_fees.FILE,
+                     'opportunities.jsonl'):
             paths.extend(sorted(Path(executions).glob(f'*/{name}')))
     return tuple((p, st.st_mtime_ns, st.st_size) for p in paths if p.is_file() for st in (p.stat(),))
 
@@ -959,10 +967,12 @@ class Feed:
         if files != self.files:
             state = snapshot(self.runs, self.ledger, files, self.demo, self.executions)
             body = json.dumps(dashboard_state(state), allow_nan=False).encode()
-            with self.changed:
-                self.body, self.files = body, files
-                self.revision += 1
-                self.changed.notify_all()
+            self.files = files
+            if self.body != body:
+                with self.changed:
+                    self.body = body
+                    self.revision += 1
+                    self.changed.notify_all()
         # Recorded only after a successful read, so a failed pass is retried on the next tick.
         self.marks, self.swept = marks, started
 
@@ -1266,8 +1276,10 @@ def main(argv=None):
             p.add_argument('--account', choices=('paper', 'live'),
                            help='Default: paper, unless ALPACA_PAPER_TRADE=false')
             p.add_argument('--days', type=int, default=7, help='Look back this many days for finished orders')
+            p.add_argument('--fees-only', action='store_true',
+                           help='Backfill broker activities without ingesting orders or changing the execution ledger')
             p.add_argument('--crypto-fee-bps', type=float,
-                           help='Alpaca does not attribute crypto fees per order: estimate them at this rate')
+                           help='Label unconfirmed crypto costs as estimates; never used for proof')
         if name == 'serve':
             p.add_argument('--read-only', action='store_true', help='Disable dashboard workspace changes')
             p.add_argument('--port', type=int, default=8765)
