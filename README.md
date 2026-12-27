@@ -7,67 +7,81 @@
 [![codecov](https://codecov.io/gh/quant-exchange/PriceRangerMCP/graph/badge.svg)](https://codecov.io/gh/quant-exchange/PriceRangerMCP)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-> [!WARNING]
-> **Live data access is invite-only for now.** The Open R&D period has ended while we transition
-> to a paid subscription with a trial. **You can run the entire Model Lab harness locally right now
-> on offline synthetic mock data with zero account and zero token.** When paid tokens open, one key
-> unlocks live 1H & 4H data across 72 real assets.
+# PriceRanger Model Lab
 
-> [!TIP]
-> **Not technical, and just want it running?** Hand [START.md](START.md) to an AI assistant and say
-> *"set up PriceRanger for me."* It walks through the offline demo, the install path, and what to do next.
-> The rest of this README is for people building and grading models.
+**Test a price forecast before you trust it.** Model Lab is a free, open-source Python workbench
+for comparing forecasts on the same hours. Find out where a model misses, whether it beats a
+simple benchmark and how much fees change a simulated strategy. **The Lab never places orders.**
 
-# PriceRangerAI: Model Lab, REST API & MCP
+[Try one mock forecast in your browser](https://priceranger.ai/#try-it) ·
+[See the walkthrough](#visual-walkthrough-how-the-model-lab-works) ·
+[Build your own model](#1-learn-the-one-function-model-contract) ·
+[Request live access](https://priceranger.ai/signup)
 
-Build, stress-test, and forward-prove your own financial price-range models right inside VS Code,
-with any LLM coding assistant (Copilot, Claude, Cursor, Codex, ChatGPT) or pure Python. Your model
-code stays private on your machine.
+## Run the free demo
 
-## At a Glance: The Three Pieces
-
-| Piece | What It Is | Needs a Token? |
-|---|---|---|
-| **1. Model Lab Harness** *(Start Here)* | Open-source local web app + CLI (`priceranger_lab.py`) that grades your models against a 90% price band, explains every model in plain English and mathematics, tests buy/sell ROI goals & limit-order cancel rules, seals forecasts and trades on a SHA-256 forward clock, and reconciles your own bot's paper or live fills against that sealed record. | **No** for `--demo` mock data · **Yes** for 72 live markets |
-| **2. REST API** (`/api/band-receipts`) | 90 days of settled 1H & 4H band receipts (`anchor_close`, `band90_lo/hi`, `ewma90_lo/hi`, `realized_close`) plus every traded hourly bar's open, high, low, close and volume (`ohlcv`) for strict, leak-free walk-forward testing across 72 assets (US stocks, ETF, crypto, metals). | Member token (`PRICERANGER_TOKEN`) |
-| **3. MCP Server** (`https://priceranger.ai/mcp`) | 13 read-only Model Context Protocol tools streaming live `+1H..+4H` calibrated ranges, price ladders, touch/fill odds, and agent briefs directly into trading bots and AI agents. | Member token (`PRICERANGER_MCP_TOKEN`) |
-
-One personal token unlocks both the REST API and MCP.
-
-> [!IMPORTANT]
-> **What PriceRanger is, and is not.** We are here to help you develop intelligence: forecasting models you can
-> explain, test honestly and prove forward. Model Lab is a framework any bot can plug into, so the full feedback
-> loop runs against your models: replay, sealed forecast and order, what a real account did, and back to the model
-> ([The Full Feedback Loop](#the-full-feedback-loop-from-model-to-market-and-back)).
->
-> **We have nothing to do with you trading a paper or live account.** We do not write, run or host your bot, place
-> or route its orders, hold keys that can trade, or advise on any trade. Model Lab only reads what your bot already
-> did, with your own keys (GET requests only, never stored) or from reports your bot writes. Nothing in this
-> repository places an order or exposes our private trading desk. See
-> [Your Bot, Your Responsibility](#your-bot-your-responsibility).
-
----
-
-# Part 1: PriceRanger Model Lab Harness (Main Workbench)
-
-Most trading models look great on a backtest and fail the week you run them live. **Model Lab**
-gives you an honest local workbench that runs in your browser or VS Code Simple Browser with
-**Python 3.10+ only** (no `npm install`, no `pip install` needed for the Lab itself).
-
-## Quick Start: 10-Second Offline Tour (No Token Required)
+You need Git and Python 3.10 or newer. No account, token, broker connection or extra Python
+packages. Run these commands in a terminal. On Windows, use `py -3` instead of `python3`.
 
 ```bash
 git clone https://github.com/quant-exchange/PriceRangerMCP.git
 cd PriceRangerMCP
-python priceranger_lab.py serve --demo --open
+python3 priceranger_lab.py serve --demo --open
 ```
 
-> **Using VS Code?** Open this folder and run **Tasks: Run Task → Model Lab: synthetic demo**.
-> It launches the real app with three bundled models (`lab_volatility.py`, `lab_quantile.py` and the
-> trading example `lab_trend_trade.py`) on simulated 1H and 4H data so you can click through every
-> panel immediately.
+The Lab opens a private page on your computer. If it doesn't open automatically, use the URL
+printed in the terminal. Everything in this demo is synthetic, including the account reports.
+Press **Ctrl+C** to stop the server and discard the temporary demo.
+
+**Prefer a guide?** Give [START.md](START.md) to your coding assistant and say,
+“Walk me through the offline demo. Explain one miss and show me what changes when fees rise.”
+In VS Code you can also use **Tasks: Run Task → Model Lab: synthetic demo**.
+
+## Three things to try
+
+1. **Learn what a good forecast looks like.** In **02 / Iterations**, select **Recent volatility**.
+   Read **Plain English**, then **The math**. A 90% band aims to contain about 9 out of 10
+   future **closing prices**. It says nothing about the path between now and the close.
+2. **Challenge the model.** Select **Regime quantiles** on the same horizon. In **03 / Walk-forward
+   replay**, compare its interval score and coverage. Lower scores reward tighter ranges but
+   penalize misses. A replay pass needs a lower score than the benchmark **and** 88–92% coverage.
+   A replay is a reason to test on future data, not proof that the model will keep winning.
+3. **Check a bot assumption.** In **06 / Strategy**, change **RT cost (bps)** from `2` to `10`
+   (0.02% to 0.10% for a round trip). Watch the break-even win rate rise while the forecast
+   stays the same. The planner uses simulated fills. To check actual fees and slippage, compare
+   [your bot's own reports with its sealed forecasts](#the-full-feedback-loop-from-model-to-market-and-back).
+
+**Why a narrower forecast can lose:** At a starting price of $100, compare a $98–$102 range with
+a $99–$101 range. If the close is $100.50, both cover it and the tighter range scores 2 instead
+of 4. At $101.50, the tighter range misses by $0.50 and scores **12** instead of 2. The wider
+range still scores 4. These are forecast scores, not returns.
+
+## From mock data to your market
+
+The **local harness stays free**. Use [the model contract](#1-learn-the-one-function-model-contract)
+or [the coding-agent guide](LLM_PROMPT.md) to build a candidate. The Lab records forecasts locally
+before the outcome is known and grades them later. A local checksum is not an independent timestamp.
+
+**Hosted benchmarks are by invitation.** [Compare the bands](https://priceranger.ai/bands) or
+[request live access](https://priceranger.ai/signup). Tell us the market, horizon and question
+you want to test. Do not send credentials or account records.
+
+One personal token connects the Lab to:
+
+- **[REST API](https://priceranger.ai/developers):** up to 90 days of 1H and 4H forecasts paired
+  with outcomes and hourly price and volume bars for permitted markets.
+- **[Read-only MCP](https://priceranger.ai/mcp):** market context and forecasts for your AI assistant.
+- **[Band library](#6-build-against-a-better-band-the-band-library):** test against persistence
+  or the Pulse-QR 1H beta where available, on separate forward records.
+
+The [MIT license](LICENSE) covers the open-source code and accompanying documentation. It does not
+grant hosted access, trademark rights or permission to redistribute market data. See the
+[service terms](https://priceranger.ai/terms) and [your responsibilities](#your-bot-your-responsibility).
+Your model runs locally. PriceRanger does not operate your bot or give trading advice.
 
 ---
+
+# Part 1: PriceRanger Model Lab Harness (Main Workbench)
 
 ## Run the Lab in Docker (Everything in One Image)
 

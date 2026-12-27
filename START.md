@@ -59,12 +59,14 @@ python3 priceranger_lab.py serve --demo --open
 
 It prints a private URL and opens a browser. Then explain what they are looking at, in this order:
 
-- **The amber band.** A range drawn around the current price: "we think price stays inside this for
-  the next 4 hours, 9 times out of 10". A fence, not a forecast of direction.
-- **The model's band** against the amber one: whether it drew a better fence, and how the grader
-  decided.
-- **The scores.** Coverage (how often price stayed inside) and width (a narrow fence that holds is
-  better than a wide one that also holds).
+- **The benchmark.** A 90% range aims to contain about 9 of 10 future closing prices. It does
+  not predict direction or promise that prices stay inside for the whole interval.
+- **The model's range.** Compare Recent volatility and Regime quantiles in **02 / Iterations**.
+  Pick one miss. Explain how far the close fell outside the range using the numbers, not color alone.
+- **The scores.** Compare coverage (the share of closes inside) and interval score (width plus
+  a penalty for misses, lower is better). Explain why a tighter range can lose.
+- **Costs.** In section 06, raise RT cost from 2 to 10 basis points. Compare the break-even
+  win rates and explain why the forecast score did not change. This is a simulation.
 - **The attempt count.** Every experiment is counted, because twenty attempts will produce one that
   looks good by luck.
 
@@ -73,7 +75,9 @@ Ctrl+C when they are done looking.
 
 ## Step 3: connecting a real account (optional, invite-only)
 
-Live data is invite-only today. The token belongs in the environment, not in a file that anything
+Live data is invite-only today. If they want access and have no invitation, show them
+[how to request one](https://priceranger.ai/signup). Let them review and send any email themselves.
+The token belongs in the environment, not in a file that anything
 reads automatically, so this step has two parts: they put it in `.env`, then they load `.env` into
 this terminal.
 
