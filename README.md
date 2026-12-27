@@ -226,17 +226,21 @@ graded), [`lab_quantile.md`](lab_quantile.md) (regime quantiles) and [`lab_trend
 
 #### Keep your workspace tidy
 
-Select a row in **02 / Iterations → Manage selected attempt**. Choose just that replay or
-the whole **track**: one model version, benchmark and horizon across all assets. **04 / Forward
-clock** also manages tracks with no replay. Use **Active** and **Archived** in 02 to switch
-both panels. An active track means seals are allowed, not that a watcher is running.
+In **02 / Iterations**, use **Archive** or **Delete** directly on a replay, or **Restore**
+in Archived. You don't need to select the row first. Each action asks for confirmation and
+explains what happens to new forecasts. A replay includes all its assets.
+
+For a whole **track** (one version, benchmark and horizon across all assets), use **Manage
+linked track** or the buttons in **04 / Forward clock**, including for tracks with no replay.
+**Pause track** archives the track and its replays. Choose **Show paused tracks → Resume track**
+to restore them. Switching between Active and Archived changes both panels.
 
 - **Archive** keeps the results available in Archived. The last active replay pauses new
   seals on its track. If another active replay shares it, the clock stays active.
-- **Restore** an archived replay to allow new seals again, or restore a track to bring back
-  all its archived replays. A running, updated watcher can resume on its next tick.
-- **Delete** permanently removes the selection from the dashboard, not the disk. Deleting a
-  whole track or its last remaining replay retires that exact track permanently. If only archived
+- **Restore** or **Resume track** allows the next eligible forecast from an updated watcher.
+  This does not launch a process, backfill skipped hours, reset a score or rewrite a seal.
+- **Delete** permanently removes the replay from the dashboard, not the disk. **Retire track**
+  or deleting its last remaining replay retires that exact track permanently. If only archived
   siblings remain, the track stays paused. Deleted replays cannot be restored. Use Archive if unsure.
 - Saved results, checksums, source files and account reports are not erased. `proof` still counts
   every attempt, including hidden ones. Existing seals can still settle. Nothing here controls
