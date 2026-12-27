@@ -44,6 +44,11 @@ section,aside{min-width:0;background:linear-gradient(145deg,#17212b,var(--panel)
 .metric{background:#0d151e;border-radius:8px;padding:10px}.metric small,.metric b{display:block}.metric b{font-size:19px}
 svg.chart{width:100%;height:auto;max-height:310px;display:block;background:#0d151e;border-radius:8px}.chart text{fill:var(--muted);font:12px monospace}
 .legend{gap:16px;margin:8px 0;font-size:13px}.tablewrap{overflow-x:auto}table{border-collapse:collapse;font-size:13px;width:100%}td,th{text-align:left;padding:6px 8px;border-bottom:1px solid var(--border)}
+.replay-comparison{margin:14px 0;font-variant-numeric:tabular-nums}
+.replay-comparison caption{text-align:left;padding-bottom:6px;overflow-wrap:anywhere}
+.replay-comparison :is(th,td){white-space:nowrap;padding:6px 4px}
+.replay-comparison tr>:not(:first-child){text-align:right}
+.replay-comparison tbody th{color:var(--muted);font-weight:500}
 details{margin-top:12px}summary{cursor:pointer;color:var(--cyan)}.clock-grid,.planner-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}.clock-grid>*,.planner-grid>*{min-width:0}
 .rules{list-style:none;padding:0;margin:10px 0 0;display:grid;gap:8px}.rules li{background:#0d151e;border:1px solid var(--border);border-radius:8px;padding:9px 11px;font-size:13px}
 .rules .tag{display:inline-block;padding:2px 6px;border-radius:4px;font:600 11px ui-monospace,SFMono-Regular,Consolas,monospace;margin-right:7px;border:1px solid var(--border)}
@@ -244,8 +249,19 @@ function costLine(c){const n=`${c.measured_trades} round trip${c.measured_trades
 function orderLine(v){const o=v.trade,r=v.trade_result;if(o.side==='flat')return 'Order: flat (no trade).';
  return `Order: ${o.side.toUpperCase()} · ${o.entry==null?'market at the next bar’s open':`limit ${price(o.entry)}`} · take-profit ${price(o.take_profit)} · stop ${price(o.stop)} · ${v.fee_bps} bps a side → `+
   (!r?'awaiting its bars.':!r.filled?'not filled.':`filled ${price(r.entry_price)} (${r.entry_bar_utc} bar), exit ${price(r.exit_price)} on ${r.exit_reason.replace('_','-')}, net ${bps(r.net_bps)}.`)}
-function table(parent,heads,rows){const t=make('table'),h=t.createTHead().insertRow();heads.forEach(k=>h.append(make('th',k)));
- const b=t.createTBody();rows.forEach(row=>{const tr=b.insertRow();row.forEach(v=>tr.append(make('td',v)))});parent.append(t)}
+function table(parent,heads,rows,rowHeaders=false){
+ const t=make('table'),h=t.createTHead().insertRow();heads.forEach(k=>h.append(make('th',k)));
+ const b=t.createTBody();
+ for(const row of rows){
+   const tr=b.insertRow();
+   row.forEach((value,i)=>{
+     const header=rowHeaders&&i===0,cell=make(header?'th':'td',value);
+     if(header)cell.scope='row';
+     tr.append(cell)
+   })
+ }
+ parent.append(t);return t
+}
 function pick(el, values, preferred){empty(el);values.forEach(([v,t])=>opt(el,v,t));if(values.some(([v])=>v===preferred))el.value=preferred}
 function svgNode(tag,attrs){const node=document.createElementNS('http://www.w3.org/2000/svg',tag);Object.entries(attrs).forEach(([k,v])=>node.setAttribute(k,v));return node}
 function chart(parent, points, future=false){
@@ -622,7 +638,7 @@ function renderClock(asset,h){
  const issue=c.recent.find(v=>v.hash===iss.value);currentIssue=issue;
  const grid=make('div',null,'clock-grid'),left=make('div'),plot=make('div');
  const status=make('strong',null,'mint');status.id='countdown';left.append(status,make('p',`Issued ${issue.issued} · ${issue.backend||'model'}`,'muted'));
- left.append(make('p',`${c.sealed} seals · ${c.settled} settled · ${c.graded} non-overlapping grades · coverage ${pct(c.coverage_pct)} · vs band ${skill(c.vs_band_pct)}`));
+ left.append(make('p',`${c.sealed} seal${c.sealed===1?'':'s'} · ${c.settled} settled · ${c.graded} non-overlapping grade${c.graded===1?'':'s'} · coverage ${pct(c.coverage_pct)} · vs band ${skill(c.vs_band_pct)}`));
  left.append(make('small',`${c.band?`Band ${c.band}`:'Published'} ${issue.published.map(price).join(' – ')} · candidate ${issue.candidate.map(price).join(' – ')} · outcome ${price(issue.close)}`));
  if(issue.trade)left.append(make('p',orderLine(issue),'muted'));
  const t=(state.tracks||{})[c.model],att=state.attempts||{count:1,bar_t:1.645};
@@ -630,7 +646,7 @@ function renderClock(asset,h){
   const message=state.demo?'Simulated forecasts only. No market evidence.':ready?'The track cleared the forward score test. This is not a profit test.':
     t.verdict==='negative'?'The track has not beaten its benchmark so far.':t.days<10?'Not enough history yet. The test needs at least 10 settled days.':'The track has not cleared the forward score test.';
   box.append(make('p',message,'verdict-banner '+(ready&&!state.demo?'good':'warn')));
-  proof.append(make('strong',`Whole track · ${t.assets} assets · ${t.graded} graded · vs band ${skill(t.vs_band_pct)} · coverage ${pct(t.coverage_pct)}`,ready?'mint':null));
+  proof.append(make('strong',`Whole track · ${t.assets} asset${t.assets===1?'':'s'} · ${t.graded} graded · vs band ${skill(t.vs_band_pct)} · coverage ${pct(t.coverage_pct)}`,ready?'mint':null));
   proof.append(make('p',t.t==null?`${t.days} settled day${t.days===1?'':'s'} so far. The day-level test needs at least 3.`
    :`Better than the ${bandOf(t)} on ${t.days_better} of ${t.days} UTC days · mean ${skill(t.mean_daily_pct)} a day · day-level t = ${t.t.toFixed(2)}. ${VERDICT[t.verdict]||''}`,'muted'));
   if(t.strategy)proof.append(strategyProof(t.strategy,'Strategy, sealed forward'));
@@ -886,12 +902,19 @@ function renderPlanner(asset,h){
  right.append(banner);
 
  if(candRep&&pubRep){
-   const tw=make('div',null,'tablewrap');
-   const fmtRow=(name,x)=>[name,`${x.filled}/${x.opportunities}`,String(x.cancelled),pct(x.winPct),pct(x.breakevenMed),String(x.stopped),bps(x.meanBps),x.maxDd!=null?`-${x.maxDd.toFixed(2)}%`:'—'];
-   table(tw,['Band source','Filled','Cancelled','Win %','Need %','Stops','Mean net','Max DD'],[
-     fmtRow(run.note||run.model, candRep),
-     fmtRow(run.band||'Published 90% band', pubRep),
-   ]);
+   const tw=make('div',null,'tablewrap replay-comparison');
+   const row=(label,value)=>[label,value(candRep),value(pubRep)];
+   const comparison=table(tw,['Replay','Model','Benchmark'],[
+     row('Filled',x=>`${x.filled}/${x.opportunities}`),
+     row('Cancelled',x=>x.cancelled),
+     row('Win rate',x=>pct(x.winPct)),
+     row('Break-even',x=>pct(x.breakevenMed)),
+     row('Stop-outs',x=>x.stopped),
+     row('Net / trade',x=>bps(x.meanBps)),
+     row('Max drawdown',x=>x.maxDd!=null?`-${x.maxDd.toFixed(2)}%`:'—'),
+   ],true);
+   comparison.createCaption().append(make('b','Model: ','blue'),run.note||run.model,make('br'),
+     make('b','Benchmark: ','ember'),run.band||(state.demo?'Simulated 90% band':'Published 90% band'));
    right.append(tw);
  }
  right.append(make('small',`Survival math: ${cfg.ddBudgetPct}% max drawdown budget ÷ 5 consecutive stops = ${plan.riskPerTradePct.toFixed(2)}% max account risk/trade (${plan.stopsToBudget} full stops at 100% size). This planner replays closes, so its fills and stop/take-profit order are close-to-close proxies. To prove a rule, return it as a trade from your model: the forward clock seals it and settles it on hourly highs and lows after costs. Decision-support math only, not trading advice or automated execution.`));
