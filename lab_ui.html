@@ -17,7 +17,12 @@ button,select{cursor:pointer}:focus-visible{outline:2px solid var(--cyan);outlin
 button:hover:not(:disabled),select:hover{border-color:var(--cyan)}
 section,aside{min-width:0;background:linear-gradient(145deg,#17212b,var(--panel));border:1px solid var(--border);border-radius:14px;padding:20px;margin-top:12px}
 .layout{display:grid;grid-template-columns:minmax(278px,1.1fr) minmax(0,3fr);gap:14px}.attempts{max-height:490px;overflow:auto;scrollbar-width:thin;scrollbar-color:#43576a transparent}
-.attempt{display:block;width:100%;margin-bottom:10px;text-align:left;background:#10171e;padding:0 11px 10px;border-radius:11px;overflow:hidden}
+.attempt-row{margin-bottom:10px}
+.attempt{display:block;width:100%;text-align:left;background:#10171e;padding:0 11px 10px;border-radius:11px;overflow:hidden}
+.attempt-row:has(.manage-actions) .attempt{border-radius:11px 11px 0 0}
+.attempt-row .manage-actions{margin:0;padding:3px 6px;background:#10171e;border:1px solid var(--border);border-top:0;border-radius:0 0 11px 11px}
+.attempt-row .manage-actions button{flex:1;padding:6px;background:none;border-color:transparent}
+.attempt-row .manage-actions button:hover{background:#1b2733;border-color:currentColor}
 .attempt:hover{border-color:var(--ink)}.attempt[aria-pressed=true]{border-color:var(--mint);box-shadow:inset 0 0 0 1px #89e1c235}
 .attempt strong,.attempt small{display:block;overflow-wrap:anywhere}.attempt small{margin:2px 0 4px}.attempt strong{line-height:1.3}
 .family{display:flex;align-items:center;justify-content:space-between;gap:3px;min-height:35px;margin:0 -11px 7px;padding:0 7px 0 11px;
@@ -32,8 +37,8 @@ section,aside{min-width:0;background:linear-gradient(145deg,#17212b,var(--panel)
 .shelves button[aria-pressed=true]{color:var(--mint);border-color:var(--mint);background:#15322e}
 .manage{overflow-wrap:anywhere;font-size:13px}.manage summary{font-weight:600;padding:4px 0}
 .manage .red{background:#301e26;border-color:#66333c}.manage p{margin:6px 0}
-.manage button:disabled{cursor:wait;opacity:.6}.manage code{color:var(--muted)}
-#manage-status:not(:empty){border-left:3px solid var(--cyan);padding:8px 12px;margin:8px 0;overflow-wrap:anywhere}
+.manage-actions button:disabled{cursor:wait;opacity:.6}.manage code{color:var(--muted)}
+.manage-status:not(:empty){border-left:3px solid var(--cyan);padding:8px 12px;margin:8px 0;overflow-wrap:anywhere}
 .controls label,.notes-head label{min-width:0;max-width:100%}.controls select,.notes-head select{max-width:100%;margin-left:0}
 .metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:10px;margin:14px 0}
 .metric{background:#0d151e;border-radius:8px;padding:10px}.metric small,.metric b{display:block}.metric b{font-size:19px}
@@ -70,7 +75,7 @@ nav button,.link{background:transparent;border-color:transparent;color:var(--cya
 #workflow{margin:0}#workflow>summary{font-size:14px}#scope{font-size:13px;font-weight:400;margin-left:10px}
 #loop-scope,#activity,#title,#notes-title,#subtitle,#eventlog,.tool,.digest{overflow-wrap:anywhere}
 #search{width:100%;font-size:14px;padding:9px 10px}#search-status{display:block;margin:6px 0 10px}
-.attempt[hidden]{display:none}.attempt:focus-visible{outline-offset:-3px}.attempt small:last-child{margin-bottom:0}
+.attempt:focus-visible{outline-offset:-3px}.attempt small:last-child{margin-bottom:0}
 .attempt .result{display:block;font-size:13px;font-weight:600}.attempt[aria-pressed=true]{background:#142927}
 .attempt strong{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 #search::placeholder{color:var(--muted)}
@@ -129,13 +134,13 @@ python priceranger_lab.py proof</pre>
 <ol id="loop-steps" class="loop-steps"></ol><p id="loop-next" class="muted"></p><div id="loop-full"></div></section>
 <details><summary>Editor and harness activity</summary><ol id="eventlog"></ol></details>
 </details>
-<div id="manage-status" role="status"></div>
 <div class="layout"><aside id="iterations" tabindex="-1"><div class="kicker">02 / ITERATIONS</div><h2>Pick a model</h2>
 <div class="shelves" role="group" aria-label="Workspace view"><button id="active" aria-pressed="true">Active</button><button id="archived" aria-pressed="false">Archived</button></div>
 <input type="search" id="search" aria-label="Find a replay by model, family, version or band" placeholder="Find model, family or band">
 <small id="search-status" role="status"></small>
+<div id="manage-status" class="manage-status" role="status"></div>
 <div class="attempts" id="attempts"></div>
-<details id="manage-run" class="manage" hidden><summary>Manage selected attempt</summary><div></div></details>
+<details id="manage-run" class="manage" hidden><summary>Manage linked track</summary><div></div></details>
 <div id="family-key" class="family-key" aria-live="polite" hidden></div></aside>
 <section id="replay" tabindex="-1"><div class="kicker">03 / WALK-FORWARD REPLAY <span id="replay-scope"></span></div><h2 id="title">Waiting for an evaluation</h2>
 <div id="verdict" aria-live="polite"></div>
@@ -155,8 +160,10 @@ python priceranger_lab.py proof</pre>
 <div id="notes" class="notes" tabindex="0" role="tabpanel" aria-labelledby="notes-title"></div></section>
 <section id="clock" tabindex="-1"><div class="kicker">04 / FORWARD CLOCK</div><h2>Did it hold up on new data?</h2>
 <p class="muted">A seal saves a forecast before the close. Settlement checks it against the outcome. A track groups one model version, benchmark and horizon across assets.</p>
-<div class="controls"><label>Model track <select id="tracks"></select></label><label>Forecast ending (UTC) <select id="issues"></select></label></div>
-<details id="manage-clock" class="manage" hidden><summary>Manage selected track</summary><div></div></details>
+<div class="controls"><label>Model track <select id="tracks"></select></label><label>Forecast ending (UTC) <select id="issues"></select></label>
+<button id="switch-tracks" class="link"></button></div>
+<div id="clock-status" class="manage-status" role="status"></div>
+<div id="manage-clock" class="manage" hidden><div></div></div>
 <div id="forward"></div></section>
 <details class="tool" id="accounts-section"><summary><span class="kicker">05 / ACCOUNTS</span>Compare bot reports with seals</summary>
 <p class="muted">Each bot&apos;s own reports (self-reported, hash-chained), joined to the sealed forward record its orders name: fills, entry slippage, fees and shortfall against the clock. Unsealed trades are counted apart and are never model evidence.</p>
@@ -336,7 +343,20 @@ function familyBadge(button,run,active){
  }
  return badge;
 }
-function manageControls(id,run,track,status){
+function manageActions(track,status,run=null){
+ const bar=make('div',null,'manage-actions'),paused=status==='archived';
+ const labels=run?{archive:'Archive',restore:'Restore',delete:'Delete'}:
+   {archive:'Pause track',restore:'Resume track',delete:'Retire track'};
+ for(const action of [paused?'restore':'archive','delete']){
+   const label=labels[action],button=make('button',label,action==='delete'?'red':'mint');
+   button.disabled=changing;
+   if(run)button.setAttribute('aria-label',`${label} replay: ${run.note||run.model} · ${run.id}`);
+   button.onclick=()=>changeStatus(action,label,track,run,button.closest('#manage-clock')?$('clock-status'):$('manage-status'));
+   bar.append(button);
+ }
+ return bar;
+}
+function manageControls(id,track,status){
  const panel=$(id),body=panel.querySelector('div');empty(body);
  panel.hidden=!canManage||!track;
  if(panel.hidden)return;
@@ -344,43 +364,32 @@ function manageControls(id,run,track,status){
  const active=linked.filter(r=>r.status==='active').length;
  const trackState=status==='archived'?'Paused · no new seals':'Active · new seals allowed';
  body.append(make('code',track),make('p',`${trackState} · ${active} of ${linked.length} replays active.`));
- function actions(scope,target,archived){
-   const whole=scope==='track',bar=make('div',null,'manage-actions');
-   for(const action of [archived?'restore':'archive','delete']){
-     const label=`${action[0].toUpperCase()+action.slice(1)} ${whole?'track':'replay'}`;
-     const button=make('button',label,action==='delete'?'red':'mint');button.disabled=changing;
-     button.onclick=()=>changeStatus(action,scope,target,label,track,linked,run);
-     bar.append(button);
-   }
-   body.append(bar);
- }
- if(run)actions('run',run.id,run.status==='archived');
- body.append(make('p','Whole track: this version, band and horizon across all assets.','muted'));
- actions('track',track,status==='archived');
- body.append(make('small','Delete is permanent in the Lab. Files, past seals, grades and attempt counts stay intact.'));
+ body.append(manageActions(track,status),make('small','Across all assets and linked replays. Resume allows the next eligible forecast; it does not start a watcher. Retirement is permanent. Past seals stay intact.'));
 }
-async function changeStatus(action,scope,target,label,track,linked,run){
+async function changeStatus(action,label,track,run,output){
  if(changing)return;
- const whole=scope==='track',others=whole?[]:linked.filter(r=>r.id!==target);
- const effect=action==='restore'?'New seals will be allowed.':others.some(r=>r.status==='active')?
-   'Other active replays share this track. New seals will continue.':
+ const whole=!run,scope=whole?'track':'run',target=whole?track:run.id;
+ const linked=workspace.runs.filter(r=>r.track===track),others=whole?[]:linked.filter(r=>r.id!==target);
+ const effect=action==='restore'?'Allows the next eligible forecast. This does not start a watcher, reset results or backfill missed hours.':others.some(r=>r.status==='active')?
+   'Other active replays share this track. New seals remain allowed.':
    action==='delete'&&!others.length?'Retires this exact track permanently. No new seals.':'Pauses new seals until restored.';
- const what=whole?`All ${linked.length} listed replays and the forward clock, across all assets.`:
-   `Only replay ${run.id} (${Object.keys(run.assets).length} assets).`;
- if(!confirm(`${label}?\n${track}\n\n${what}\n${effect}\n\n${action==='delete'?'Cannot be undone. ':''}Evidence and code stay on disk. Pending seals can settle. Update older watchers before relying on this control.`))return;
- const output=$('manage-status');
- changing=true;output.className='';output.textContent='Updating local workspace…';
- document.querySelectorAll('.manage button').forEach(button=>button.disabled=true);
+ const what=whole?`${action==='restore'?'Restore':action==='archive'?'Archive':'Permanently hide'} the track across all assets, including ${linked.length} linked replays.`:
+   `Only replay ${run.id} · ${Object.keys(run.assets).length} asset(s).`;
+ const title=whole?label:`${label} replay “${run.note||run.model}”`;
+ if(!confirm(`${title}?\n${track}\n\n${what}\n${effect}\n\n${action==='delete'?'Cannot be undone. ':''}Evidence, code and attempt counts stay intact. Pending seals can settle. Update older watchers before relying on this control.`))return;
+ for(const box of document.querySelectorAll('.manage-status')){box.classList.remove('red');empty(box)}
+ changing=true;output.textContent='Updating local workspace…';
+ document.querySelectorAll('.manage-actions button').forEach(button=>button.disabled=true);
  try{
    const response=await fetch('manage',{method:'POST',headers:{'Content-Type':'application/json','X-Lab-Action':'manage'},
      body:JSON.stringify({action,[scope]:target,confirm:true})});
    if(!response.ok)throw Error(response.status===400?(await response.json()).error:`HTTP ${response.status}`);
    const result=await response.json();
-   output.textContent=`${label} saved. ${result.track} · ${result.track_status}.`;
-   follow=true;manualTrack=false;notesPick='';
-   const ids=new Set(whole?linked.map(r=>r.id):[target]);
+   const status={active:'new seals allowed',archived:'sealing paused',deleted:'track retired'};
+   output.textContent=`${label} saved. ${result.track} · ${status[result.track_status]}.`;
+   if(whole||target===selected){follow=true;manualTrack=false;notesPick=''}
    const next=action==='restore'?'active':action==='delete'?'deleted':'archived';
-   for(const r of workspace.runs)if(r.track===track){if(ids.has(r.id))r.status=next;r.track_status=result.track_status}
+   for(const r of workspace.runs)if(r.track===track){if(whole||r.id===target)r.status=next;r.track_status=result.track_status}
    for(const c of workspace.clocks)if(c.model===track)c.status=result.track_status;
    workspace.runs=workspace.runs.filter(r=>r.status!=='deleted');
    workspace.clocks=workspace.clocks.filter(c=>c.status!=='deleted');
@@ -391,8 +400,8 @@ async function changeStatus(action,scope,target,label,track,linked,run){
        delete workspace.notes[version];
    }
    render();
- }catch(err){output.className='red';output.textContent=`Could not confirm change: ${err.message}. Refresh to check workspace state.`}
- finally{changing=false;document.querySelectorAll('.manage button').forEach(button=>button.disabled=false)}
+ }catch(err){output.classList.add('red');output.textContent=`Could not confirm change: ${err.message}. Refresh to check workspace state.`}
+ finally{changing=false;document.querySelectorAll('.manage-actions button').forEach(button=>button.disabled=false)}
 }
 function filterAttempts(){
  const query=$('search').value.trim().toLowerCase(),rows=$('attempts').children;
@@ -401,7 +410,7 @@ function filterAttempts(){
    row.hidden=!row.dataset.search.includes(query);
    if(!row.hidden)shown++;
  }
- const hidden=$('attempts').querySelector('[aria-pressed=true]')?.hidden;
+ const hidden=$('attempts').querySelector('[aria-pressed=true]')?.parentElement.hidden;
  $('manage-run').hidden=!canManage||!selected||hidden;
  $('family-key').hidden=!selected||hidden;
  $('search-status').textContent=!rows.length?'':!shown?'No matches. Replay unchanged. Clear search to see all models.':
@@ -446,16 +455,20 @@ function renderEval(asset,h){
  const sealed=new Set(state.clocks.filter(c=>c.asset===asset&&c.horizon===h).map(c=>c.model));
  for(const r of choices){const s=r.assets[asset].summary,b=make('button',null,'attempt');b.setAttribute('aria-pressed',String(r.id===selected));
    const badge=familyBadge(b,r,r.id===selected);
-   b.dataset.search=[r.model,r.note,r.track,r.model_sha256,r.band||'baseline',badge.textContent].join(' ').toLowerCase();
+   const row=make('div',null,'attempt-row');
+   row.dataset.search=[r.model,r.note,r.track,r.model_sha256,r.band||'baseline',badge.textContent].join(' ').toLowerCase();
    b.title=`${r.note||r.model} · ${r.track}`;
    b.append(badge,make('strong',r.note||r.model),make('span',`${s.pass?'PASS':'MISS'} · ${skill(s.vs_band_pct)} skill · ${pct(s.coverage_pct)} inside`,'result '+(s.pass?'mint':'ember')));
    b.append(make('small',`${r.band||'Baseline'} · ${r.track_status==='archived'?'Sealing paused':sealed.has(r.track)?'Has seals':'Replay only'} · ${r.model_sha256.slice(0,7)}`));
    b.onclick=()=>{selected=r.id;follow=false;manualTrack=false;notesPick='';renderEval(asset,h);renderClock(asset,h);renderNotes(asset,h);renderPlanner(asset,h);renderLoop(asset,h);
-     if(matchMedia('(max-width:720px)').matches)goTo($('replay'))};list.append(b)}
+     if(matchMedia('(max-width:720px)').matches)goTo($('replay'))};
+   row.append(b);
+   if(canManage)row.append(manageActions(r.track,r.status,r));
+   list.append(row)}
  list.scrollTop=follow?0:scroll;
  if(refocus)list.querySelector('[aria-pressed=true]')?.focus({preventScroll:true});
  const r=choices.find(r=>r.id===selected);for(const id of ['metrics','plot','diagnostics','allassets','strategy','verdict','scorecard','inspection'])empty($(id));
- manageControls('manage-run',r,r?.track,r?.track_status);
+ manageControls('manage-run',r?.track,r?.track_status);
  filterAttempts();$('results').hidden=!r;
  $('replay-scope').textContent=r?`· ${asset} ${h}H`:'';
  $('comparison').textContent='';$('subtitle').textContent='';$('legendband').textContent=state.demo?'■ Simulated benchmark':'■ Published 90% band';
@@ -592,7 +605,10 @@ function renderClock(asset,h){
  pick(sel,options,manualTrack?prevTrack:match);
  const c=tracks.find(v=>v.model===sel.value);currentIssue=null;empty(iss);
  sel.disabled=!tracks.length;iss.disabled=!c;
- manageControls('manage-clock',null,c?.model,c?.status);
+ const paused=workspace.clocks.filter(v=>v.asset===asset&&v.horizon===h&&v.status==='archived').length;
+ $('switch-tracks').textContent=shelf==='active'?`Show paused tracks (${paused})`:'Back to active tracks';
+ $('switch-tracks').hidden=shelf==='active'&&!paused;
+ manageControls('manage-clock',c?.model,c?.status);
  if(!c){
    box.append(make('p',`${r?'No matching forward record for this replay.':'No forward record in this view.'} ${tracks.length?'Select another track above to review it separately.':''}`));
    if(shelf==='active'&&!state.demo&&r){
@@ -908,6 +924,7 @@ function render(){
 }
 function resetView(){manualTrack=false;follow=true;notesPick='';$('search').value='';render()}
 for(const view of ['active','archived'])$(view).onclick=()=>{shelf=view;resetView()};
+$('switch-tracks').onclick=()=>{$(shelf==='active'?'archived':'active').click();goTo($('clock'))};
 for(const id of ['asset','horizon'])$(id).onchange=resetView;
 for(const id of ['tracks','issues'])$(id).onchange=()=>{manualTrack=true;notesPick='';const a=$('asset').value,h=Number($('horizon').value);renderClock(a,h);renderNotes(a,h);renderPlanner(a,h);renderLoop(a,h)};
 $('notes-model').onchange=()=>{notesPick=$('notes-model').value;renderNotes($('asset').value,Number($('horizon').value))};
