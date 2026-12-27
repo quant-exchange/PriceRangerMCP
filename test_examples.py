@@ -109,13 +109,40 @@ class ContractTests(unittest.TestCase):
             transports.append(arguments)
             return arguments
         output = io.StringIO()
-        with patch.dict(os.environ, {'PRICERANGER_MCP_TOKEN': 'canonical-test-value', 'PRICERANGER_TOKEN': 'legacy-test-value'}), \
+        with patch.dict(os.environ, {'PRICERANGER_MCP_TOKEN': 'canonical-test-value', 'PRICERANGER_TOKEN': 'legacy-test-value',
+                                     'PRICERANGER_ASSET': '', 'PRICERANGER_BAND': 'baseline'}), \
                 patch.object(quickstart, 'Client', Client), patch.object(quickstart, 'StreamableHttpTransport', transport), \
                 contextlib.redirect_stdout(output):
             asyncio.run(quickstart.main())
         self.assertEqual(transports[0]['headers']['Authorization'], 'Bearer canonical-test-value')
         self.assertEqual(calls[-1], ('get_agent_brief', {'asset': 'ETH', 'compact': True}))
         self.assertNotIn('canonical-test-value', output.getvalue())
+
+    def test_quickstart_selects_only_a_permitted_band_and_rejects_substitution(self):
+        catalog = {'allowed_to_you': ['ETH', 'BTC'], 'band_library': {'bands': [
+            {'id': 'pulse_qr', 'assets': {'1': ['IBM', 'BTC']}}]}}
+        brief = {'asset': 'BTC', 'band': {'id': 'pulse_qr'}, 'available': False, 'reason': 'no_live_band'}
+
+        async def call(name, arguments):
+            data = {'whoami': {'endpoint_profile': 'analytics'}, 'list_assets': catalog, 'get_agent_brief': brief}
+            if name == 'list_assets':
+                self.assertTrue(arguments['full'])
+            if name == 'get_agent_brief':
+                self.assertEqual(arguments, {'asset': 'BTC', 'compact': True, 'band': 'pulse_qr'})
+            return SimpleNamespace(content=[SimpleNamespace(text=json.dumps(data[name]))])
+
+        with patch.dict(os.environ, {'PRICERANGER_MCP_TOKEN': 'test-only', 'PRICERANGER_ASSET': '',
+                                     'PRICERANGER_BAND': 'pulse_qr'}), patch.object(quickstart, 'Client') as client, \
+                patch.object(quickstart, 'StreamableHttpTransport'), contextlib.redirect_stdout(io.StringIO()) as output:
+            client.return_value.__aenter__.return_value.call_tool = call
+            asyncio.run(quickstart.main())
+            self.assertEqual(json.loads(output.getvalue())['reason'], 'no_live_band')
+            del brief['band']
+            with self.assertRaisesRegex(SystemExit, 'substitute'):
+                asyncio.run(quickstart.main())
+            os.environ['PRICERANGER_ASSET'] = 'IBM'
+            with self.assertRaisesRegex(SystemExit, 'permitted asset'):
+                asyncio.run(quickstart.main())
 
     def test_non_object_payloads_are_not_treated_as_evidence(self):
         value = sweep._payload(SimpleNamespace(structuredContent={'result': [1]}, content=[]))
