@@ -5,25 +5,26 @@
 <style>
 :root{color-scheme:dark;--bg:#0b1016;--panel:#131b25;--border:#2b3846;--text:#eff4f7;--muted:#a9bac6;--mint:#89e1c2;--cyan:#68cfff;--amber:#ffbd62;--red:#ffa0a1}
 *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 10% 0%,#172329,transparent 58%),var(--bg);color:var(--text);font:15px/1.5 system-ui,sans-serif}
-main{max-width:1280px;margin:auto;padding:28px 24px}header,.row,.controls,.legend{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-header{justify-content:space-between;margin-bottom:20px}h1,h2,h3,p{margin:0}h1{font-size:clamp(26px,4vw,40px);letter-spacing:-.04em}h2{font-size:19px;margin:6px 0 12px}
+main{max-width:1280px;margin:auto;padding:20px 24px}header,.row,.controls,.legend{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{justify-content:space-between;margin-bottom:16px}h1,h2,h3,p{margin:0}h1{font-size:24px;letter-spacing:-.04em}h2{font-size:19px;margin:6px 0 12px}
 .wordmark{display:block;max-width:100%;height:auto}.ember{color:var(--amber)}.blue{color:var(--cyan)}.mint{color:var(--mint)}.red{color:var(--red)}
 .kicker,small,code,.chip,label,.num{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}.kicker{color:var(--mint);letter-spacing:.1em;font-size:12px;font-weight:650}
 .muted,small{color:var(--muted)}small{font-size:12px}.chip{padding:5px 9px;border:1px solid var(--border);border-radius:8px;font-size:12px}
 .controls{background:#121c24;border:1px solid var(--border);border-radius:12px;padding:12px 16px;margin:14px 0}.controls label{color:var(--muted);font-size:12px}.controls select,.controls input{margin-left:5px}
 select,button,input{background:#1b2733;color:var(--text);border:1px solid #43505c;border-radius:7px;padding:7px 10px;font:inherit}
 input[type=number]{width:82px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
-button,select{cursor:pointer}button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+button,select{cursor:pointer}:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+button:hover:not(:disabled),select:hover{border-color:var(--cyan)}
 section,aside{min-width:0;background:linear-gradient(145deg,#17212b,var(--panel));border:1px solid var(--border);border-radius:14px;padding:20px;margin-top:12px}
-.layout{display:grid;grid-template-columns:minmax(252px,1fr) minmax(0,3fr);gap:14px}.attempts{max-height:490px;overflow:auto;scrollbar-width:thin;scrollbar-color:#43576a transparent}
+.layout{display:grid;grid-template-columns:minmax(278px,1.1fr) minmax(0,3fr);gap:14px}.attempts{max-height:490px;overflow:auto;scrollbar-width:thin;scrollbar-color:#43576a transparent}
 .attempt{display:block;width:100%;margin-bottom:10px;text-align:left;background:#10171e;padding:0 11px 10px;border-radius:11px;overflow:hidden}
 .attempt:hover{border-color:var(--ink)}.attempt[aria-pressed=true]{border-color:var(--mint);box-shadow:inset 0 0 0 1px #89e1c235}
 .attempt strong,.attempt small{display:block;overflow-wrap:anywhere}.attempt small{margin:2px 0 4px}.attempt strong{line-height:1.3}
-.family{display:flex;align-items:center;justify-content:space-between;gap:3px;min-height:46px;margin:0 -11px 9px;padding:0 7px 0 11px;
+.family{display:flex;align-items:center;justify-content:space-between;gap:3px;min-height:35px;margin:0 -11px 7px;padding:0 7px 0 11px;
  color:var(--ink);font:700 11px/1.25 ui-monospace,SFMono-Regular,Consolas,monospace;text-transform:uppercase;letter-spacing:.07em;
  border-bottom:1px solid color-mix(in srgb,var(--ink) 18%,transparent);
  background:linear-gradient(100deg,#101922 12%,transparent 88%),radial-gradient(ellipse at 82% 110%,color-mix(in srgb,var(--ink) 20%,transparent),transparent 66%),radial-gradient(#b5d9ff24 .8px,transparent 1px) 0 0/8px 8px,#0c141e}
-.family svg{width:42%;max-width:94px;height:44px;flex:none;overflow:visible;filter:drop-shadow(0 0 5px color-mix(in srgb,var(--ink) 45%,transparent))}
+.family svg{width:42%;max-width:80px;height:34px;flex:none;overflow:visible;filter:drop-shadow(0 0 5px color-mix(in srgb,var(--ink) 45%,transparent))}
 .family-key{border-top:1px solid var(--border);padding-top:12px;margin-top:6px;font-size:13px;color:var(--muted);line-height:1.45}
 .family-key b{color:var(--ink)}.family-key small{display:block;font-size:11px;margin-top:4px}
 .shelves,.manage-actions{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 12px}
@@ -60,43 +61,108 @@ details{margin-top:12px}summary{cursor:pointer;color:var(--cyan)}.clock-grid,.pl
 .loop-steps b{font-size:13px}.loop-steps .locked button{opacity:.55}.loop-steps .next button{border-color:var(--cyan)}.loop-steps .next b{color:var(--cyan)}
 .loop-steps .good button{border-color:rgba(137,225,194,.55)}.loop-steps .good b{color:var(--mint)}.loop-steps .bad button{border-color:rgba(255,160,161,.5)}.loop-steps .bad b{color:var(--red)}
 .loop-steps .wait button{border-color:rgba(255,189,98,.45)}.loop-steps .wait b{color:var(--amber)}#loop-next code{color:var(--cyan);overflow-wrap:anywhere}
-@media(max-width:720px){main{padding:16px 10px}.layout,.clock-grid,.planner-grid{grid-template-columns:minmax(0,1fr);gap:12px}.attempts{max-height:254px}section,aside{padding:14px}.chart text{font-size:15px}#activity{margin:0}.loop-steps{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.primary{background:var(--mint);color:#09221f;border-color:var(--mint);font-weight:700;padding:9px 15px}
+.primary:hover:not(:disabled){background:#aff5dd}
+.toolbar{margin:0;gap:10px 18px}.toolbar label,.toolbar select{font:inherit}.toolbar select{margin-left:5px}
+nav{display:flex;gap:4px;flex-wrap:wrap;margin-left:auto}
+nav button,.link{background:transparent;border-color:transparent;color:var(--cyan);font-size:14px;padding:6px 8px}
+#workflow>summary,.tool>summary{padding:10px 0;font-weight:600}
+#workflow{margin:0}#workflow>summary{font-size:14px}#scope{font-size:13px;font-weight:400;margin-left:10px}
+#loop-scope,#activity,#title,#notes-title,#subtitle,#eventlog,.tool,.digest{overflow-wrap:anywhere}
+#search{width:100%;font-size:14px;padding:9px 10px}#search-status{display:block;margin:6px 0 10px}
+.attempt[hidden]{display:none}.attempt:focus-visible{outline-offset:-3px}.attempt small:last-child{margin-bottom:0}
+.attempt .result{display:block;font-size:13px;font-weight:600}.attempt[aria-pressed=true]{background:#142927}
+.attempt strong{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+#search::placeholder{color:var(--muted)}
+#replay h2{font-size:clamp(21px,3vw,28px);letter-spacing:-.025em;line-height:1.2}
+#verdict{margin:12px 0 0}.scorecard{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0}
+.scorecard>div{background:#0d151e;border-radius:10px;padding:12px 14px}
+.scorecard strong,.scorecard small{display:block}.scorecard strong{font-size:21px;font-variant-numeric:tabular-nums}
+.scorecard small{font:14px/1.5 system-ui,sans-serif}.scorecard b{font-size:14px}
+#inspection{background:#0d151e;border:1px solid var(--border);border-radius:9px;padding:12px;margin-top:14px;font-size:14px}
+#inspection .row{justify-content:space-between;gap:8px}#inspection p{margin-top:6px}
+.tool{padding:0 18px;background:var(--panel);border:1px solid var(--border);border-radius:12px}
+.tool[open]{padding-bottom:18px}.tool .kicker{margin-right:10px}
+section,aside,details{scroll-margin-top:12px}
+dialog{width:min(590px,94vw);padding:22px;background:var(--panel);color:var(--text);border:1px solid #445764;border-radius:16px}
+dialog::backdrop{background:#050b11ce}dialog h2{margin:0;font-size:23px}dialog .row{justify-content:space-between}
+dialog ol{padding-left:22px}dialog li{margin-bottom:10px}dialog li::marker{color:var(--mint);font-weight:bold}
+#prompt{user-select:all;background:#0d151e;border-radius:8px;padding:12px;margin:10px 0;font-size:14px}
+@media(max-width:900px){nav{margin:0}.loop-steps{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:720px){main{padding:14px 10px}.layout,.clock-grid,.planner-grid{grid-template-columns:minmax(0,1fr);gap:0}.attempts{max-height:220px}section,aside{padding:14px}.chart text{font-size:16px}#activity{margin:0}.loop-steps{grid-template-columns:repeat(2,minmax(0,1fr))}
+ header,.toolbar,header .row{gap:8px}.wordmark{width:128px}h1{font-size:21px}.toolbar{padding:10px}.toolbar label{font-size:14px}.toolbar select{padding:8px 5px}
+ nav{width:100%;justify-content:space-between}nav button{font-size:13px;padding:7px 3px}
+ #scope{display:block;margin-left:0}.scorecard>div{padding:10px}.scorecard{gap:6px}.scorecard strong{font-size:18px}.legend{gap:5px 12px}
+ #replay{grid-row:1}.clock-grid,.planner-grid{gap:12px}.tool{padding:0 12px}.tool .kicker{margin:0 4px 0 0}.chip{font-size:11px;padding:4px 6px}}
+@media(max-width:440px){.scorecard{grid-template-columns:1fr}.scorecard strong{display:inline;margin-left:8px}dialog{padding:14px}}
 </style></head>
 <body data-manage="off"><main>
-<header><div><img class="wordmark" src="pricerangerai-wordmark.png" alt="PriceRangerAI" width="161" height="38">
-<h1>Model Lab</h1><p class="muted">Build an interval or a trade. Beat the published band, then prove it forward.</p></div>
-<div class="row"><span id="mode" class="chip"></span><span id="stream" role="status" class="chip">Connecting…</span></div></header>
+<header><div class="row"><img class="wordmark" src="pricerangerai-wordmark.png" alt="PriceRangerAI" width="161" height="38"><h1>Model Lab</h1></div>
+<div class="row"><span id="mode" class="chip"></span><span id="stream" role="status" class="chip">Connecting…</span>
+<button id="build" class="primary" aria-haspopup="dialog">Build a model</button></div></header>
+<dialog id="recipe" aria-labelledby="recipe-title">
+<div class="row"><h2 id="recipe-title">Build your first model</h2><button id="close-recipe">Close</button></div>
+<ol>
+<li><b>Start with a question.</b> Can a shorter lookback catch sudden changes? A 90% range should contain about 9 in 10 future closing prices. It does not predict the path or a profit.</li>
+<li><b>Make one change in your editor.</b> Open the Lab folder. Copy <code>lab_volatility.py</code> to a new <code>my_model.py</code> and try 12 recent returns instead of 24. Or paste this into your coding assistant:</li>
+</ol>
+<p id="prompt" tabindex="0">Read START.md and LLM_PROMPT.md. Help me test a 90% closing price range using only local synthetic data. Explain lab_volatility.py, then create my_model.py using 12 returns instead of 24. Never overwrite existing files. Write matching Plain English and The math notes. Compare both models on identical targets with priceranger_lab.synthetic_payload(4) and evaluate. Explain the score, coverage and one miss if any. Do not access credentials, member data, holdouts or accounts, trade, or start a watcher. Ask before running code.</p>
+<div class="row"><button id="copy-prompt" class="primary">Copy prompt</button><span id="copy-status" role="status" class="muted"></span></div>
+<p style="margin-top:14px"><b>3. Compare the results.</b> Lower scores are better, but coverage must also be 88–92%. A replay tests the past, not the future.</p>
+<p class="muted" id="recipe-mode"></p>
+<details><summary>Member workflow &amp; terminal commands</summary>
+<p>Use a reviewed file, a permitted asset and an approved development period. Replace the date with the exclusive UTC cutoff. Keep your token in the terminal environment only.</p>
+<pre class="commands">python priceranger_lab.py connect
+python priceranger_lab.py eval --model lab_volatility.py --assets BTC --horizon 4 --end YYYY-MM-DD
+python priceranger_lab.py eval --model my_model.py --assets BTC --horizon 4 --end YYYY-MM-DD
+python priceranger_lab.py proof</pre>
+<p>Only after review, record a forecast before the result is known. Repeat later to check for settlements. This does not place an order.</p>
+<pre class="commands">python priceranger_lab.py forward --model my_model.py --assets BTC --horizon 4</pre></details>
+</dialog>
+<div id="errors" role="alert"></div>
+<div class="controls toolbar"><label>Asset <select id="asset"></select></label><label>Forecast <select id="horizon"><option value="1">1 hour</option><option value="4" selected>4 hours</option></select></label>
+<nav aria-label="Jump to"><button data-go="iterations">Models</button><button data-go="replay">Replay</button><button data-go="notes-section">Notes</button><button data-go="clock">Forward test</button><button data-go="planner-section">Planner</button></nav></div>
+<details id="workflow"><summary>Data &amp; workflow <span id="scope" class="muted"></span></summary>
+<div class="controls" tabindex="-1"><span class="kicker">01 / SOURCES</span><span id="rest" class="chip">REST · not checked</span>
+<span id="mcp" class="chip">MCP · not checked</span><span id="activity" class="muted"></span></div>
 <section id="loop" class="loop" aria-label="Your loop"><div class="row"><span class="kicker">YOUR LOOP</span><span id="loop-scope" class="muted"></span><span id="loop-progress" class="chip"></span></div>
 <ol id="loop-steps" class="loop-steps"></ol><p id="loop-next" class="muted"></p><div id="loop-full"></div></section>
-<div class="controls"><span class="kicker">01 / SOURCES</span><span id="rest" class="chip">REST · not checked</span>
-<span id="mcp" class="chip">MCP · not checked</span><span id="activity" class="muted"></span></div>
 <details><summary>Editor and harness activity</summary><ol id="eventlog"></ol></details>
-<div id="errors" role="alert"></div>
-<div class="controls"><label>Asset <select id="asset"></select></label><label>Horizon <select id="horizon"><option value="1">1H</option><option value="4" selected>4H</option></select></label>
-<span id="scope" class="muted"></span></div>
+</details>
 <div id="manage-status" role="status"></div>
-<div class="layout"><aside><div class="kicker">02 / ITERATIONS</div><h2>Attempt timeline</h2>
+<div class="layout"><aside id="iterations" tabindex="-1"><div class="kicker">02 / ITERATIONS</div><h2>Pick a model</h2>
 <div class="shelves" role="group" aria-label="Workspace view"><button id="active" aria-pressed="true">Active</button><button id="archived" aria-pressed="false">Archived</button></div>
+<input type="search" id="search" aria-label="Find a replay by model, family, version or band" placeholder="Find model, family or band">
+<small id="search-status" role="status"></small>
 <div class="attempts" id="attempts"></div>
 <details id="manage-run" class="manage" hidden><summary>Manage selected attempt</summary><div></div></details>
 <div id="family-key" class="family-key" aria-live="polite" hidden></div></aside>
-<section><div class="kicker">03 / WALK-FORWARD REPLAY</div><h2 id="title">Waiting for an evaluation</h2><p id="subtitle" class="muted"></p>
-<div id="metrics" class="metrics"></div><div id="plot"></div><div class="legend"><span class="ember" id="legendband">■ Published 90% band</span><span class="blue">■ Candidate 90% band</span><span>━ Realized close</span><span class="red">● Candidate miss</span></div>
-<p id="comparison" class="muted"></p><div id="strategy"></div><details><summary>All assets in this attempt</summary><div id="allassets" class="tablewrap"></div></details>
-<details><summary>Misses and regime diagnostics</summary><div id="diagnostics" class="tablewrap"></div></details></section></div>
-<section id="notes-section"><div class="kicker">MODEL NOTES · PLAIN ENGLISH &amp; THE MATH</div>
+<section id="replay" tabindex="-1"><div class="kicker">03 / WALK-FORWARD REPLAY <span id="replay-scope"></span></div><h2 id="title">Waiting for an evaluation</h2>
+<div id="verdict" aria-live="polite"></div>
+<div id="results" hidden>
+<div id="scorecard" class="scorecard"></div>
+<div id="plot"></div><div class="legend"><span class="ember" id="legendband">■ Benchmark</span><span class="blue">■ Model range</span><span>━ Actual close</span><span class="red">● Miss</span></div>
+<div id="inspection" tabindex="-1" hidden></div>
+<div id="strategy"></div>
+<details id="statistics"><summary>Scores, version &amp; comparison</summary><p id="subtitle" class="muted"></p>
+<div id="metrics" class="metrics"></div><p id="comparison" class="muted"></p></details>
+<details><summary>All assets in this attempt</summary><div id="allassets" class="tablewrap"></div></details>
+<details><summary>Misses and regime diagnostics</summary><div id="diagnostics" class="tablewrap"></div></details>
+</div></section></div>
+<section id="notes-section" tabindex="-1"><div class="kicker">MODEL NOTES · PLAIN ENGLISH &amp; THE MATH</div>
 <div class="row notes-head"><h2 id="notes-title">No model notes yet</h2><label class="muted">Model <select id="notes-model"></select></label></div>
 <p id="notes-meta" class="muted"></p><div id="notes-tabs" class="tabs" role="tablist" aria-label="Notes sections"></div>
 <div id="notes" class="notes" tabindex="0" role="tabpanel" aria-labelledby="notes-title"></div></section>
-<section><div class="kicker">04 / LOCAL SHA-256 FORWARD CLOCK</div><h2>Sealed before settlement</h2>
-<div class="controls"><label>Model track <select id="tracks"></select></label><label>Latest issues (end UTC) <select id="issues"></select></label></div>
+<section id="clock" tabindex="-1"><div class="kicker">04 / FORWARD CLOCK</div><h2>Did it hold up on new data?</h2>
+<p class="muted">A seal saves a forecast before the close. Settlement checks it against the outcome. A track groups one model version, benchmark and horizon across assets.</p>
+<div class="controls"><label>Model track <select id="tracks"></select></label><label>Forecast ending (UTC) <select id="issues"></select></label></div>
 <details id="manage-clock" class="manage" hidden><summary>Manage selected track</summary><div></div></details>
 <div id="forward"></div></section>
-<section id="accounts-section"><div class="kicker">05 / PAPER &amp; LIVE ACCOUNTS</div><h2>What the market did with the sealed orders</h2>
+<details class="tool" id="accounts-section"><summary><span class="kicker">05 / ACCOUNTS</span>Compare bot reports with seals</summary>
 <p class="muted">Each bot&apos;s own reports (self-reported, hash-chained), joined to the sealed forward record its orders name: fills, entry slippage, fees and shortfall against the clock. Unsealed trades are counted apart and are never model evidence.</p>
-<div id="accounts"></div></section>
-<section id="planner-section"><div class="kicker">06 / STRATEGY, STOP-OUT &amp; LIMIT-ORDER PLANNER</div><h2>ROI goal, survival math &amp; when to cancel exchange limit orders</h2>
-<p class="muted">Juxtaposed directly against your selected model&apos;s 90% range and replay receipts. Adjust your buy/sell ROI target, limit entry, stop-out rule, fees, and drawdown budget.</p>
+<div id="accounts"></div></details>
+<details class="tool" id="planner-section"><summary><span class="kicker">06 / STRATEGY</span>Simulate costs, entries &amp; stops</summary>
+<p class="muted">Try increasing the round-trip cost from 2 to 10 basis points (0.02% to 0.10%). Watch the break-even win rate change. No orders are placed.</p>
 <div class="controls">
 <label>Side <select id="plan-side"><option value="long" selected>Buy → Sell (Long)</option><option value="short">Sell → Buy (Short)</option></select></label>
 <label>ROI goal (%) <input id="plan-roi" type="number" min="0.02" max="20" step="0.05" value="0.15"></label>
@@ -105,16 +171,9 @@ details{margin-top:12px}summary{cursor:pointer;color:var(--cyan)}.clock-grid,.pl
 <label>RT cost (bps) <input id="plan-cost" type="number" min="0" max="100" step="1" value="2"></label>
 <label>Max DD budget (%) <input id="plan-dd" type="number" min="1" max="50" step="1" value="10"></label>
 </div>
-<div id="planner"></div></section>
-<details><summary>Run this from your editor</summary><pre class="commands">python priceranger_lab.py connect
-python priceranger_lab.py eval --model lab_quantile.py --assets BTC --horizon 4 --end YYYY-MM-DD --note "Regime quantiles"
-python priceranger_lab.py eval --model lab_trend_trade.py --assets BTC --horizon 4 --end YYYY-MM-DD --note "Range band + trend trade"
-python priceranger_lab.py forward --model lab_quantile.py --assets BTC --horizon 4 --watch
-python priceranger_lab.py proof
-
-The dashboard can manage local history. It never executes model code or receives your member token.
-Use a reviewed model and an authorized development window. Synthetic demo data never mixes with these files.</pre></details>
-<footer>Lower interval score is better. A historical PASS requires a lower score than the paired published band and 88–92% coverage. Trade results are net of the cost per side sealed with each order and settled on hourly highs and lows: evidence for your own decisions, not trading advice or a hosted attestation.</footer>
+<div id="planner"></div></details>
+<footer><button data-go="iterations" class="link">↑ Back to models</button>
+<p>Lower interval score is better. A historical PASS requires a lower score than the paired benchmark and 88–92% coverage. Trade results are net of the cost per side sealed with each order and settled on hourly highs and lows: evidence for your own decisions, not trading advice or a hosted attestation.</p></footer>
 </main><script>
 'use strict';
 const $ = id => document.getElementById(id);
@@ -129,6 +188,30 @@ const opt = (el, value, text=value) => el.add(new Option(text,value));
 let state={runs:[],clocks:[],connection:{},errors:[]}, selected=null, follow=true, currentIssue=null, initialized=false;
 let workspace=state, shelf='active', changing=false, manualTrack=false;
 const canManage=document.body.dataset.manage==='on';
+function goTo(panel){
+ if(panel.matches('details'))panel.open=true;
+ const target=panel.matches('details')?panel.querySelector('summary'):panel;
+ target.focus({preventScroll:true});
+ panel.scrollIntoView({block:'start'});
+}
+for(const button of document.querySelectorAll('[data-go]'))button.onclick=()=>goTo($(button.dataset.go));
+function showRecipe(){
+ $('copy-status').textContent='';
+ $('recipe-mode').textContent=state.demo?'This offline demo shows bundled examples only. Your editor experiment stays separate.':
+  'The browser never runs code. Saved evaluations in this workspace appear automatically in Iterations.';
+ $('recipe').showModal();
+}
+$('build').onclick=showRecipe;
+$('close-recipe').onclick=()=>$('recipe').close();
+$('copy-prompt').onclick=async()=>{
+ try{
+   await navigator.clipboard.writeText($('prompt').textContent);
+   $('copy-status').textContent='Copied. Paste into your editor.';
+ }catch{
+   $('prompt').focus();getSelection().selectAllChildren($('prompt'));
+   $('copy-status').textContent='Clipboard unavailable. Use Ctrl+C or ⌘C to copy the selected prompt.';
+ }
+};
 function metric(parent,label,text,cls=''){const e=make('div',null,'metric');e.append(make('small',label),make('b',text,cls));parent.append(e)}
 const VERDICT={collecting:'',proven:'That clears the attempt-adjusted bar over 10+ days.',early:'Above the attempt-adjusted bar, but over fewer than 10 days.',
  below_bar:'t ≥ 2, but below the bar for this many attempts.',unproven:'Not proven.',negative:'Worse than the band it is graded against so far.'};
@@ -164,7 +247,7 @@ function chart(parent, points, future=false){
  const vals=points.flatMap(r=>[...r.published,...r.candidate,...(r.close!=null?[r.close]:[])]);
  const lo=Math.min(...vals),hi=Math.max(...vals),d=hi-lo||1;
  const x=i=>points.length===1?(x0+x1)/2:x0+(x1-x0)*i/(points.length-1),y=v=>y1-(y1-y0)*(v-lo)/d;
- const svg=svgNode('svg',{class:'chart',viewBox:`0 0 ${W} ${H}`,role:'img','aria-label':future?'Sealed published and candidate ranges to the target':'Candidate and published bands versus settled closes; dots mark misses'});
+ const svg=svgNode('svg',{class:'chart',viewBox:`0 0 ${W} ${H}`,role:'img','aria-label':future?'Sealed benchmark and model ranges to the target':'Model and benchmark ranges versus settled closes; dots mark misses'});
  const append=(tag,attrs)=>{const n=svgNode(tag,attrs);svg.append(n);return n};
  for(const v of [hi,(hi+lo)/2,lo]){append('line',{x1:x0,x2:x1,y1:y(v),y2:y(v),stroke:'#34414b','stroke-dasharray':'3 6'});append('text',{x:x1+10,y:y(v)+4}).textContent=price(v)}
  for(const [key,color] of [['published','#ffbd62'],['candidate','#68cfff']]){
@@ -176,7 +259,33 @@ function chart(parent, points, future=false){
  append('polyline',{points:closes.join(' '),fill:'none',stroke:'#e8edf0','stroke-width':2});
  points.forEach((r,i)=>{if(r.close!=null&&(r.miss||points.length<3)){const c=append('circle',{cx:x(i),cy:y(r.close),r:3.8,fill:r.miss?'#ffa0a1':'#89e1c2'});const t=svgNode('title',{});t.textContent=`${r.target||''} ${price(r.close)} ${r.miss||''}`;c.append(t)}});
  if(future){append('text',{x:x0,y:H-3}).textContent='SEAL';append('text',{x:x1-96,y:H-3}).textContent='+ TARGET END'}
+ else{
+   append('text',{x:x0,y:H-4}).textContent=points[0].target.slice(0,16);
+   append('text',{x:x1,y:H-4,'text-anchor':'end'}).textContent=points.at(-1).target.slice(0,16)+' UTC';
+   inspectMisses(points,append('circle',{r:8,stroke:'#fff','stroke-width':2,fill:'none'}),x,y);
+ }
  parent.append(svg);
+}
+let inspected=null;
+function inspectMisses(series,marker,x,y){
+ const misses=series.filter(p=>p.miss),box=$('inspection');empty(box);
+ box.hidden=!misses.length;
+ if(box.hidden){marker.remove();return}
+ const head=make('div',null,'row'),label=make('b'),next=make('button','Next miss →'),detail=make('p'),scores=make('p',null,'muted');
+ detail.setAttribute('aria-live','polite');
+ head.append(label);if(misses.length>1)head.append(next);
+ box.append(head,detail,scores);
+ const asset=$('asset').value;
+ let index=inspected?.run===selected&&inspected.asset===asset?inspected.index:0;
+ function show(){
+   inspected={run:selected,asset,index};
+   const p=misses[index],edge=p.miss==='above'?p.candidate[1]:p.candidate[0];
+   marker.setAttribute('cx',x(series.indexOf(p)));marker.setAttribute('cy',y(p.close));
+   label.textContent=`Miss ${index+1} of ${misses.length} · ${p.target} UTC`;
+   detail.textContent=`The close (${price(p.close)}) was ${price(Math.abs(p.close-edge))} ${p.miss} the model’s range of ${p.candidate.map(price).join(' – ')}.`;
+   scores.textContent=`Benchmark: ${p.published.map(price).join(' – ')}. Score for this close: ${p.model_is.toFixed(3)} model vs ${p.band_is.toFixed(3)} benchmark. Lower wins.`;
+ }
+ next.onclick=()=>{index=(index+1)%misses.length;show()};show();
 }
 // The diagrams are local line art, not plots of forecast data.
 const families={
@@ -285,23 +394,84 @@ async function changeStatus(action,scope,target,label,track,linked,run){
  }catch(err){output.className='red';output.textContent=`Could not confirm change: ${err.message}. Refresh to check workspace state.`}
  finally{changing=false;document.querySelectorAll('.manage button').forEach(button=>button.disabled=false)}
 }
+function filterAttempts(){
+ const query=$('search').value.trim().toLowerCase(),rows=$('attempts').children;
+ let shown=0;
+ for(const row of rows){
+   row.hidden=!row.dataset.search.includes(query);
+   if(!row.hidden)shown++;
+ }
+ const hidden=$('attempts').querySelector('[aria-pressed=true]')?.hidden;
+ $('manage-run').hidden=!canManage||!selected||hidden;
+ $('family-key').hidden=!selected||hidden;
+ $('search-status').textContent=!rows.length?'':!shown?'No matches. Replay unchanged. Clear search to see all models.':
+   `${shown} of ${rows.length} replays · ${hidden?'selected replay filtered out':'newest first'}`;
+}
+$('search').oninput=()=>{filterAttempts();$('attempts').scrollTop=0};
+function guide(text,label,action){
+ const button=make('button',label,'link');button.onclick=action;
+ $('verdict').append(make('span',text),button);
+}
+function explainReplay(r,s,asset,h){
+ const better=s.model_is<s.band_is,delta=Math.abs(s.vs_band_pct);
+ const score=better?'lower':s.model_is===s.band_is?'tied':'higher';
+ const coverage=s.coverage_gate?'Within the 88–92% target.':s.coverage_pct<88?'Too many misses. Target: 88–92%.':'Above the 88–92% target.';
+ const label=r.band||(state.demo?'simulated benchmark':'published band');
+ function card(title,value,why,ok){
+   const box=make('div');box.append(make('b',title),make('strong',value,ok?'mint':'ember'),make('small',why));$('scorecard').append(box);
+ }
+ card('Interval score',score==='tied'?'Tied':`${delta&&delta<.005?'<0.01%':pct(delta)} ${score}`,
+   `vs ${label}. Lower is better: tight ranges help, misses cost more.`,better);
+ card('Coverage',pct(s.coverage_pct),`${s.n-s.above-s.below} of ${s.n} closes inside. ${coverage}`,s.coverage_gate);
+ const outcome=s.pass?'PASS · Both replay checks passed.':!better&&!s.coverage_gate?'MISS · Neither replay check passed.':
+   !better?'MISS · The score must beat the benchmark.':'MISS · The score improved but coverage missed the target.';
+ $('verdict').append(make('b',outcome+' ',s.pass?'mint':'ember'));
+ if(shelf==='archived')guide('Archived replay.','See archived tracks',()=>goTo($('clock')));
+ else if(!s.pass&&s.above+s.below)guide('See where the range fell short.','Inspect a miss',()=>goTo($('inspection')));
+ else if(!s.pass)guide('Review how the range is built.','Read model notes',()=>goTo($('notes-section')));
+ else if(state.demo)guide('Synthetic results only.','Compare another model',()=>goTo($('iterations')));
+ else{
+   const linked=state.clocks.some(c=>c.asset===asset&&c.horizon===h&&c.model===r.track);
+   guide('A replay is not forward proof.',linked?'Check this track':'How to test forward',()=>{
+     manualTrack=false;notesPick='';render();goTo($('clock'))});
+ }
+ if(s.fallbacks)$('verdict').append(make('p',`${s.fallbacks} of ${s.n} forecasts used a fallback instead of the main model.`,'ember'));
+ if(s.note)$('verdict').append(make('p',s.note,'ember'));
+}
 function renderEval(asset,h){
  const choices=state.runs.filter(r=>r.assets[asset]&&r.horizon===h).reverse(), list=$('attempts');
  const scroll=list.scrollTop, refocus=list.contains(document.activeElement);empty(list);
  $('family-key').hidden=true;
  if(follow || !choices.some(r=>r.id===selected))selected=choices[0]?.id;
+ const sealed=new Set(state.clocks.filter(c=>c.asset===asset&&c.horizon===h).map(c=>c.model));
  for(const r of choices){const s=r.assets[asset].summary,b=make('button',null,'attempt');b.setAttribute('aria-pressed',String(r.id===selected));
-   b.append(familyBadge(b,r,r.id===selected),make('strong',r.note||r.model),make('small',`${r.model} · ${r.model_sha256.slice(0,9)}${r.band?` · vs ${r.band}`:''}`),make('span',`${s.pass?'PASS':'MISS'} · ${skill(s.vs_band_pct)} · ${pct(s.coverage_pct)}`,s.pass?'mint':'red'));
-   b.append(make('small',`${r.status==='archived'?'Archived · ':''}${r.track_status==='archived'?'Sealing paused':workspace.tracks[r.track]?'Linked to 04':'Replay only'}`));
-   b.onclick=()=>{selected=r.id;follow=r===choices[0];manualTrack=false;notesPick='';renderEval(asset,h);renderClock(asset,h);renderNotes(asset,h);renderPlanner(asset,h);renderLoop(asset,h)};list.append(b)}
+   const badge=familyBadge(b,r,r.id===selected);
+   b.dataset.search=[r.model,r.note,r.track,r.model_sha256,r.band||'baseline',badge.textContent].join(' ').toLowerCase();
+   b.title=`${r.note||r.model} · ${r.track}`;
+   b.append(badge,make('strong',r.note||r.model),make('span',`${s.pass?'PASS':'MISS'} · ${skill(s.vs_band_pct)} skill · ${pct(s.coverage_pct)} inside`,'result '+(s.pass?'mint':'ember')));
+   b.append(make('small',`${r.band||'Baseline'} · ${r.track_status==='archived'?'Sealing paused':sealed.has(r.track)?'Has seals':'Replay only'} · ${r.model_sha256.slice(0,7)}`));
+   b.onclick=()=>{selected=r.id;follow=false;manualTrack=false;notesPick='';renderEval(asset,h);renderClock(asset,h);renderNotes(asset,h);renderPlanner(asset,h);renderLoop(asset,h);
+     if(matchMedia('(max-width:720px)').matches)goTo($('replay'))};list.append(b)}
  list.scrollTop=follow?0:scroll;
  if(refocus)list.querySelector('[aria-pressed=true]')?.focus({preventScroll:true});
- const r=choices.find(r=>r.id===selected);for(const id of ['metrics','plot','diagnostics','allassets','strategy'])empty($(id));
+ const r=choices.find(r=>r.id===selected);for(const id of ['metrics','plot','diagnostics','allassets','strategy','verdict','scorecard','inspection'])empty($(id));
  manageControls('manage-run',r,r?.track,r?.track_status);
- $('comparison').textContent='';$('subtitle').textContent='';$('legendband').textContent='■ Published 90% band';
- if(!r){$('title').textContent=`No ${shelf} replay for this selection`;list.textContent=shelf==='archived'?'Archived replays appear here.':'Run eval or check Archived.';return}
+ filterAttempts();$('results').hidden=!r;
+ $('replay-scope').textContent=r?`· ${asset} ${h}H`:'';
+ $('comparison').textContent='';$('subtitle').textContent='';$('legendband').textContent=state.demo?'■ Simulated benchmark':'■ Published 90% band';
+ if(!r){
+   $('title').textContent=asset?`No ${shelf} replay for ${asset} · ${h}H`:'Test your first forecast';
+   list.textContent=shelf==='archived'?'Archived replays appear here.':'No replays in this view.';
+   if(sealed.size)guide('There are forward forecasts for this selection.','See forward test',()=>goTo($('clock')));
+   else if(shelf==='archived')guide('Archive a replay to keep it here.','Back to active',()=>$('active').click());
+   else if(state.runs.length)guide('Try another asset or forecast length.','Show latest replay',()=>{
+     const last=state.runs.at(-1);$('asset').value=Object.keys(last.assets)[0];$('horizon').value=String(last.horizon);resetView()});
+   else guide('Start with a sample model in your editor.','Get the recipe',showRecipe);
+   return
+ }
  const {summary:s,series,diagnostics}=r.assets[asset];$('title').textContent=r.note||r.model;
- $('subtitle').textContent=`${r.source} · ${asset} ${h}H · ${series[0].target} to ${series.at(-1).target} UTC · file SHA-256 ${r.model_sha256.slice(0,12)}${r.band?` · graded against ${bandOf(r)}`:''}`;
+ explainReplay(r,s,asset,h);
+ $('subtitle').textContent=`${r.source} · ${asset} ${h}H · ${series[0].target} to ${series.at(-1).target} UTC · ${r.model} · file SHA-256 ${r.model_sha256.slice(0,12)}${r.band?` · graded against ${bandOf(r)}`:''}`;
  if(r.band)$('legendband').textContent=`■ ${r.band} 90% band (the band to beat)`;
  metric($('metrics'),r.band?`VS ${r.band.toUpperCase()} BAND`:'VS PUBLISHED BAND',skill(s.vs_band_pct),s.vs_band_pct>0?'mint':'red');
  metric($('metrics'),'COVERAGE / 90%',pct(s.coverage_pct),s.coverage_gate?'mint':'red');
@@ -309,7 +479,7 @@ function renderEval(asset,h){
  if(s.unchanged!==undefined&&s.unchanged>0)metric($('metrics'),'SAME AS BAND',`${s.unchanged} / ${s.n}`,s.unchanged===s.n&&!s.strategy?'red':'');
  chart($('plot'),series);
  const older=choices.slice(choices.indexOf(r)+1).find(p=>{const prev=p.assets[asset].series;return prev.length===series.length&&p.source===r.source&&prev.every((x,i)=>x.target===series[i].target&&x.close===series[i].close&&x.published[0]===series[i].published[0]&&x.published[1]===series[i].published[1]&&x.anchor===series[i].anchor)});
- $('comparison').textContent=(s.note?`${s.note} `:'')+(older?`On identical receipts vs "${older.note||older.model}": ${(s.vs_band_pct-older.assets[asset].summary.vs_band_pct).toFixed(2)} percentage points of skill. `:'')+`Interval score: ${s.model_is.toFixed(3)} model / ${s.band_is.toFixed(3)} band. ${s.ewma_n}/${s.n} paired EWMA rows.`;
+ $('comparison').textContent=(older?`On identical receipts vs "${older.note||older.model}": ${(s.vs_band_pct-older.assets[asset].summary.vs_band_pct).toFixed(2)} percentage points of skill. `:'')+`Interval score: ${s.model_is.toFixed(3)} model / ${s.band_is.toFixed(3)} band. Positive skill means a lower score, not a return. ${s.ewma_n}/${s.n} paired EWMA rows (a recent-weighted volatility comparison).`;
  if(s.strategy){$('strategy').append(strategyProof(s.strategy,'Strategy replay (development)'),
   make('small','Each order trades from the first bar that opens after its anchor bar closes, as a forward seal does, and settles on hourly highs and lows after costs.'));
   const c=r.costs&&r.costs[asset];if(c)$('strategy').append(make('small',' '+costLine(c)))}
@@ -410,37 +580,50 @@ function renderNotes(asset,h){
  const names=[...NOTE_TABS.filter(n=>Object.keys(sections).some(k=>k.toLowerCase()===n.toLowerCase())),SOURCE_TAB];
  if(!names.includes(notesTab))notesTab=names[0];
  for(const name of names){const b=make('button',name,'tab');b.setAttribute('role','tab');b.setAttribute('aria-selected',String(name===notesTab));
-  b.onclick=()=>{notesTab=name;renderNotes(asset,h)};tabs.append(b)}
+  b.onclick=()=>{notesTab=name;renderNotes(asset,h);tabs.querySelector('[aria-selected=true]').focus({preventScroll:true})};tabs.append(b)}
  const section=Object.entries(sections).find(([k])=>k.toLowerCase()===notesTab.toLowerCase());
  if(notesTab===SOURCE_TAB||!section)box.append(make('pre',text,'source'));else markdown(box,section[1]);box.scrollTop=0;
 }
 function renderClock(asset,h){
  const tracks=state.clocks.filter(c=>c.asset===asset&&c.horizon===h);const sel=$('tracks'),iss=$('issues'),box=$('forward');empty(box);
  const prevTrack=sel.value,prevIssue=iss.value,r=state.runs.find(r=>r.id===selected);
- const match=r?.track,options=tracks.map(c=>[c.model,c.model]);
- if(match&&!tracks.some(c=>c.model===match))options.unshift(['','No matching seals · select a track']);
+ const match=r?.track,options=tracks.map(c=>[c.model,`${c.model===match?'Selected replay · ':''}${c.model}`]);
+ if(!tracks.length||match&&!tracks.some(c=>c.model===match))options.unshift(['',tracks.length?'No matching seals · select a track':'No seals for this view']);
  pick(sel,options,manualTrack?prevTrack:match);
  const c=tracks.find(v=>v.model===sel.value);currentIssue=null;empty(iss);
+ sel.disabled=!tracks.length;iss.disabled=!c;
  manageControls('manage-clock',null,c?.model,c?.status);
- if(!c){box.textContent=`No ${shelf} forward clock selected. Choose a track above or switch views in 02.`;return}
+ if(!c){
+   box.append(make('p',`${r?'No matching forward record for this replay.':'No forward record in this view.'} ${tracks.length?'Select another track above to review it separately.':''}`));
+   if(shelf==='active'&&!state.demo&&r){
+     box.append(make('p','After reviewing this model, use forward in your editor with the same file, asset, horizon and benchmark. Open Build a model for an example command.','muted'));
+   }
+   return
+ }
+ if(r&&c.model!==match)box.append(make('p','Viewing a different track. Select the replay again to return to its own evidence.','ember'));
  if(c.status==='archived')box.append(make('p','Archived · new seals paused. Pending forecasts can still settle.','ember'));
  pick(iss,c.recent.map(v=>[v.hash,`${v.end} · ${v.close==null?'pending':'settled'}`]),prevIssue);
  const issue=c.recent.find(v=>v.hash===iss.value);currentIssue=issue;
  const grid=make('div',null,'clock-grid'),left=make('div'),plot=make('div');
- const status=make('strong',null,'mint');status.id='countdown';left.append(status,make('p',`Issued ${issue.issued} · ${issue.backend||'model'}`,'muted'),make('code',issue.hash,'digest'));
+ const status=make('strong',null,'mint');status.id='countdown';left.append(status,make('p',`Issued ${issue.issued} · ${issue.backend||'model'}`,'muted'));
  left.append(make('p',`${c.sealed} seals · ${c.settled} settled · ${c.graded} non-overlapping grades · coverage ${pct(c.coverage_pct)} · vs band ${skill(c.vs_band_pct)}`));
  left.append(make('small',`${c.band?`Band ${c.band}`:'Published'} ${issue.published.map(price).join(' – ')} · candidate ${issue.candidate.map(price).join(' – ')} · outcome ${price(issue.close)}`));
  if(issue.trade)left.append(make('p',orderLine(issue),'muted'));
  const t=(state.tracks||{})[c.model],att=state.attempts||{count:1,bar_t:1.645};
  if(t){const proof=make('div',null,'proof'),ready=t.verdict==='proven';
+  const message=state.demo?'Simulated forecasts only. No market evidence.':ready?'The track cleared the forward score test. This is not a profit test.':
+    t.verdict==='negative'?'The track has not beaten its benchmark so far.':t.days<10?'Not enough history yet. The test needs at least 10 settled days.':'The track has not cleared the forward score test.';
+  box.append(make('p',message,'verdict-banner '+(ready&&!state.demo?'good':'warn')));
   proof.append(make('strong',`Whole track · ${t.assets} assets · ${t.graded} graded · vs band ${skill(t.vs_band_pct)} · coverage ${pct(t.coverage_pct)}`,ready?'mint':null));
   proof.append(make('p',t.t==null?`${t.days} settled day${t.days===1?'':'s'} so far. The day-level test needs at least 3.`
    :`Better than the ${bandOf(t)} on ${t.days_better} of ${t.days} UTC days · mean ${skill(t.mean_daily_pct)} a day · day-level t = ${t.t.toFixed(2)}. ${VERDICT[t.verdict]||''}`,'muted'));
   if(t.strategy)proof.append(strategyProof(t.strategy,'Strategy, sealed forward'));
   proof.append(make('small',`Each day counts once, so a burst of hours cannot pass for many wins. ${att.count} attempt${att.count===1?'':'s'} in this workspace (every eval run, plus forward tracks of models never evaluated), so a track needs t ≥ ${att.bar_t.toFixed(2)} over 10+ days: a 5% false-positive rate split across the attempts.`));
   left.append(proof)}
+ const hash=make('details');hash.append(make('summary','Local SHA-256 checksum'),make('code',issue.hash,'digest'),make('small','Verified locally, not an independent timestamp.'));
+ left.append(hash);
  grid.append(left,plot);box.append(grid);chart(plot,[{published:[issue.anchor,issue.anchor],candidate:[issue.anchor,issue.anchor],close:issue.anchor},issue],true);tick();
- box.append(make('small','Local checksum and settlement link verified. The shaded cone illustrates the sealed bounds, not a predicted price path.'));
+ box.append(make('small','The shaded cone illustrates the sealed bounds, not a predicted price path.'));
 }
 const AGREE={both:'both filled',clock_only:'clock filled, venue missed',venue_only:'venue filled, clock did not',neither:'neither filled',clock_pending:'clock pending'};
 function renderExecutions(){
@@ -475,11 +658,13 @@ function renderLoop(asset,h){
  const list=$('loop-steps'),next=$('loop-next'),full=$('loop-full');empty(list);empty(next);empty(full);
  const track=$('tracks').value||'',stem=track?noteStem(track):state.runs.find(r=>r.id===selected)?.model||'';
  const key=track||state.runs.find(r=>r.id===selected)?.track;
- const runs=state.runs.filter(r=>r.track===key&&r.horizon===h&&r.assets[asset]),last=runs.at(-1)?.assets[asset].summary;
+ const runs=state.runs.filter(r=>r.track===key&&r.horizon===h&&r.assets[asset]);
+ const last=(runs.find(r=>r.id===selected)||runs.at(-1))?.assets[asset].summary;
  const clock=state.clocks.find(c=>c.asset===asset&&c.horizon===h&&c.model===track),proof=(state.tracks||{})[track],strat=proof?.strategy;
  const trades=loopTrades(track),traded=trades.reduce((n,t)=>n+t.s.trades,0),closed=trades.reduce((n,t)=>n+t.s.closed,0);
  const band=clock?.band||runs.at(-1)?.band,flag=band?` --band ${band}`:'';
- const conn=state.connection||{},model=stem?`${stem}.py`:'your_model.py',evalCmd=`python priceranger_lab.py eval --model ${model} --assets ${asset} --horizon ${h}${flag} --end YYYY-MM-DD`;
+ const conn=state.connection||{},model=stem?`${stem}.py`:'your_model.py',args=`--model ${model} --assets ${asset||'ASSET'} --horizon ${h}${flag}`;
+ const evalCmd=`python priceranger_lab.py eval ${args} --end YYYY-MM-DD`;
  const steps=[
   ['Connect',state.demo||conn.REST?.ok&&conn.MCP?.ok?'good':conn.REST||conn.MCP?'bad':null,
    state.demo?'simulated data':conn.REST?`REST ${conn.REST.ok?'✓':'✗'} · MCP ${conn.MCP?.ok?'✓':'✗'}`:'token not verified','python priceranger_lab.py connect','rest'],
@@ -487,23 +672,29 @@ function renderLoop(asset,h){
   ['Replay',!last?null:(last.strategy?last.strategy.mean_net_bps>0:last.pass)?'good':'bad',
    !last?'no development replay':`${last.pass?'PASS':'MISS'} ${skill(last.vs_band_pct)}${last.strategy?` · ${bps(last.strategy.mean_net_bps)} a trade`:''}`,evalCmd,'title'],
   ['Seal',clock?.sealed?'good':null,clock?`${clock.sealed} sealed before the close`:'nothing sealed yet',
-   `python priceranger_lab.py forward --model ${model} --assets ${asset} --horizon ${h}${flag} --watch`,'forward'],
+   `python priceranger_lab.py forward ${args}`,'forward'],
   ['Prove',!clock?null:!clock.settled?'wait':(strat||proof)?.verdict==='proven'?'good':(strat||proof)?.verdict==='negative'?'bad':'wait',
    !clock?'no forward record':!clock.settled?'waiting for the first close'
    :`${clock.settled} settled · ${proof?.days??0} day${proof?.days===1?'':'s'}${strat?` · ${bps(strat.mean_net_bps)} a trade`:proof?.t!=null?` · t ${proof.t.toFixed(2)}`:''}`,
    'the clock settles each seal once its close prints','forward'],
-  ['Trade',!traded?null:!closed?'wait':trades.some(t=>t.s.mean_net_bps>0)?'good':'bad',
+  ['Accounts',!traded?null:!closed?'wait':trades.some(t=>t.s.mean_net_bps>0)?'good':'bad',
    !traded?'no account orders name these seals':`${traded} trade${traded===1?'':'s'} · ${closed} closed`,
    'python priceranger_lab.py alpaca --bot NAME   (an order that names its seal, client_order_id pr-<seal>-entry, links back here)','accounts']];
  const first=steps.findIndex(s=>!s[1]),word={good:'in favour',bad:'against',wait:'waiting'};
  steps.forEach(([label,status,detail,,target],i)=>{const li=make('li',null,status||(i===first?'next':'locked')),b=make('button');b.type='button';
   b.append(make('small',`${i+1} · ${word[status]||(i===first?'next':'later')}`),make('b',label),make('small',detail));
-  b.onclick=()=>$(target)?.closest('section,aside,.controls')?.scrollIntoView({behavior:'smooth',block:'start'});li.append(b);list.append(li)});
+  b.onclick=()=>goTo($(target).closest('section,aside,details.tool,.controls'));li.append(b);list.append(li)});
  $('loop-progress').textContent=`${steps.filter(s=>s[1]).length} of ${steps.length}`;
- $('loop-scope').textContent=`${asset} ${h}H · ${track||'pick a model track in 04'}`;
+ $('loop-scope').textContent=`${asset} ${h}H · ${key||'pick a model'}`;
  $('loop').classList.toggle('complete',first<0);
  if(shelf==='archived'){next.textContent='Archived view · review past evidence or restore an item in 02 or 04.';return}
- if(first>=0){next.append(`Next: ${steps[first][0].toLowerCase()} · `,make('code',steps[first][3]));return}
+ if(first>=0){
+   if(state.demo)next.textContent='Offline example. Explore the steps with data here or open Build a model to try a change in your editor.';
+   else if(first===5)next.textContent='Account reports are optional. No bot or trading account is needed to test forecasts.';
+   else if(first===3&&!last.pass)next.textContent='Review the missed replay checks before considering a forward test.';
+   else next.append(`Next: ${steps[first][0].toLowerCase()} · `,make('code',steps[first][3]));
+   return
+ }
  for(const {bot,account,s} of trades){const agree=Object.entries(s.fill_agreement||{}).map(([k,v])=>`${v} ${AGREE[k]||k}`).join(', ')||'none settled yet';
   full.append(make('p',`Full loop · ${clock.sealed} sealed → ${clock.settled} settled → ${s.trades} traded by ${bot} (${account}) · ${s.closed} closed · fill agreement: ${agree} · entry slippage ${bps(s.entry_slippage_bps)} · shortfall vs clock ${bps(s.shortfall_bps)} · net ${bps(s.mean_net_bps)} a trade.`,s.closed&&s.mean_net_bps>0?'mint':'muted'))}
 }
@@ -623,12 +814,13 @@ function renderPlanner(asset,h){
  const box=$('planner'); empty(box);
  const choices=state.runs.filter(r=>r.assets[asset]&&r.horizon===h).reverse();
  const run=choices.find(r=>r.id===selected)||choices[0];
- const liveRef=currentIssue&&currentIssue.anchor&&currentIssue.candidate?currentIssue:null;
+ const liveRef=(!run||run.track===$('tracks').value)&&currentIssue?.anchor&&currentIssue.candidate?currentIssue:null;
+ if(run&&currentIssue&&!liveRef)box.append(make('p','Planner uses the selected replay, not the different track in Forward clock.','ember'));
  const refBar=liveRef||(run?run.assets[asset].series.at(-1):null);
  if(!refBar){box.textContent='Run an evaluation or forward seal on this asset and horizon to generate order levels and stop-out math.';return}
  const cfg=plannerConfig();
  const plan=planOrder(refBar.anchor, refBar.candidate, cfg);
- const refLabel=liveRef?`${shelf==='archived'?'ARCHIVED':'LIVE'} SEALED ${asset} ${h}H · CLOSES ${liveRef.end} UTC`:`LATEST REPLAY BAR · ${asset} ${h}H · ${refBar.target} UTC`;
+ const refLabel=liveRef?`${state.demo?'SIMULATED':shelf==='archived'?'ARCHIVED':liveRef.close!=null?'SETTLED':'PENDING'} SEAL ${asset} ${h}H · END ${liveRef.end} UTC`:`LATEST REPLAY BAR · ${asset} ${h}H · ${refBar.target} UTC`;
  const candRep=run?replayStrategy(run.assets[asset].series,'candidate',cfg,h):null;
  const pubRep=run?replayStrategy(run.assets[asset].series,'published',cfg,h):null;
  const grid=make('div',null,'planner-grid'), left=make('div'), right=make('div');
@@ -682,7 +874,7 @@ function renderPlanner(asset,h){
    const fmtRow=(name,x)=>[name,`${x.filled}/${x.opportunities}`,String(x.cancelled),pct(x.winPct),pct(x.breakevenMed),String(x.stopped),bps(x.meanBps),x.maxDd!=null?`-${x.maxDd.toFixed(2)}%`:'—'];
    table(tw,['Band source','Filled','Cancelled','Win %','Need %','Stops','Mean net','Max DD'],[
      fmtRow(run.note||run.model, candRep),
-     fmtRow('Published 90% band', pubRep),
+     fmtRow(run.band||'Published 90% band', pubRep),
    ]);
    right.append(tw);
  }
@@ -696,24 +888,28 @@ function render(){
  const linked=new Set([...workspace.runs.map(r=>noteVersion(r.track)),...workspace.clocks.map(c=>noteVersion(c.model))]);
  state.notes=Object.fromEntries(Object.entries(workspace.notes||{}).filter(([k])=>visible.has(k)||shelf==='active'&&!linked.has(k)));
  const err=$('errors');err.textContent=state.error||state.errors?.join('\n')||'';if(state.error)return;
- $('mode').textContent=state.demo?'SYNTHETIC DEMO · OFFLINE':'PRIVATE LOCAL WORKSPACE';
+ $('mode').textContent=state.demo?'Synthetic demo · offline':canManage?'Private workspace':'Private · read only';
  for(const name of ['REST','MCP']){const c=state.connection[name],e=$(name.toLowerCase());e.textContent=`${name} · ${state.demo?'simulated':!c?'not checked':c.ok?`${c.count} accessible`:'failed'}`;e.className='chip '+(c?.ok?'mint':c?'red':'');e.title=c?.error||state.connection.checked_at||''}
  const activity=state.events||[];empty($('eventlog'));activity.slice().reverse().forEach(e=>$('eventlog').append(make('li',`${e.at.slice(11,19)} UTC · ${e.event} · ${e.message}`)));
  $('activity').textContent=state.demo?'No token or live data':activity.at(-1)?.message||(state.connection.checked_at?`Checked ${state.connection.checked_at.slice(0,19)} UTC`:'Run connect to verify your token');
  const known=[...new Set([...state.runs.flatMap(r=>Object.keys(r.assets)),...state.clocks.map(c=>c.asset)])].sort();
- const latest=state.runs.at(-1),first=latest?Object.keys(latest.assets)[0]:known[0];
- if(!initialized&&latest){$('horizon').value=String(latest.horizon);initialized=true}
+ const latest=state.runs.at(-1),first=latest?Object.keys(latest.assets)[0]:state.clocks[0]?.asset;
+ if(!initialized&&(latest||state.clocks.length)){$('horizon').value=String(latest?.horizon||state.clocks[0].horizon);initialized=true}
  const names=[...new Set([...known,...workspace.runs.flatMap(r=>Object.keys(r.assets)),...workspace.clocks.map(c=>c.asset),...(state.connection.assets||[])])],el=$('asset');pick(el,names.map(s=>[s,s]),el.value||first);
- $('scope').textContent=`${state.runs.length} ${shelf} replays · ${state.attempts?.count||0} attempts count toward proof`;
+ el.disabled=!names.length;if(!names.length)opt(el,'','None');
+ const failed=['REST','MCP'].filter(k=>state.connection[k]&&!state.connection[k].ok);
+ $('scope').textContent=`${failed.length?failed.join(' & ')+' check failed · ':''}${state.runs.length} ${shelf} replays · ${state.attempts?.count||0} attempts count toward proof`;
+ $('scope').className=failed.length?'red':'muted';
  for(const view of ['active','archived']){
    const total=workspace.runs.filter(r=>r.status===view&&r.assets[el.value]&&r.horizon===Number($('horizon').value)).length;
    $(view).textContent=`${view==='active'?'Active':'Archived'} (${total})`;$(view).setAttribute('aria-pressed',String(view===shelf));
  }
  const h=Number($('horizon').value);renderEval(el.value,h);renderClock(el.value,h);renderNotes(el.value,h);renderPlanner(el.value,h);renderExecutions();renderLoop(el.value,h);
 }
-for(const view of ['active','archived'])$(view).onclick=()=>{shelf=view;manualTrack=false;follow=true;notesPick='';render()};
-for(const id of ['asset','horizon'])$(id).onchange=()=>{follow=true;manualTrack=false;render()};
-for(const id of ['tracks','issues'])$(id).onchange=()=>{manualTrack=true;const a=$('asset').value,h=Number($('horizon').value);renderClock(a,h);renderNotes(a,h);renderPlanner(a,h);renderLoop(a,h)};
+function resetView(){manualTrack=false;follow=true;notesPick='';$('search').value='';render()}
+for(const view of ['active','archived'])$(view).onclick=()=>{shelf=view;resetView()};
+for(const id of ['asset','horizon'])$(id).onchange=resetView;
+for(const id of ['tracks','issues'])$(id).onchange=()=>{manualTrack=true;notesPick='';const a=$('asset').value,h=Number($('horizon').value);renderClock(a,h);renderNotes(a,h);renderPlanner(a,h);renderLoop(a,h)};
 $('notes-model').onchange=()=>{notesPick=$('notes-model').value;renderNotes($('asset').value,Number($('horizon').value))};
 for(const id of ['plan-side','plan-roi','plan-entry','plan-stop','plan-cost','plan-dd']){const el=$(id);el.onchange=el.oninput=()=>renderPlanner($('asset').value,Number($('horizon').value));}
 let generation=0,retry=null;async function refresh(){const g=++generation;clearTimeout(retry);try{const response=await fetch('state',{cache:'no-store'});if(!response.ok)throw Error(`HTTP ${response.status}`);
