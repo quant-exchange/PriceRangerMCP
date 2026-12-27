@@ -1337,7 +1337,7 @@ def main(argv=None):
         try:
             result = manage(args, args.action, run_id=args.run, track=args.track, confirm=args.yes)
         except (ValueError, TypeError, KeyError, OSError) as err:
-            cli.error(str(err))
+            return cli.error(str(err))
         print(json.dumps(result, indent=2))
         if args.action != 'list' and not args.yes:
             print('Preview only. Repeat with --yes to confirm.', file=sys.stderr)
