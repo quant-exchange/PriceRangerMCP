@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import lab_alpaca
 import lab_execution as ex
+import lab_fees
 import priceranger_lab as lab
 
 HERE = Path(__file__).resolve().parent
@@ -106,7 +107,8 @@ class ExecutionLedgerTests(unittest.TestCase):
         trades = {t['trade_id']: t for t in ex.build_trades(events)}
         self.assertEqual(trades['coin']['status'], 'closed')
         self.assertAlmostEqual(trades['coin']['fee_in_kind_qty'], 0.005)
-        self.assertAlmostEqual(trades['coin']['net_bps'], -25.0)   # flat price: the coin the venue kept is the cost
+        self.assertIsNone(trades['coin']['net_bps'])  # The unsold coin alone cannot prove the sale fee.
+        self.assertEqual(trades['coin']['fee_status'], 'pending')
         self.assertEqual(trades['half']['status'], 'open')         # a real partial exit is not a fee
         self.assertEqual(trades['working']['status'], 'open')      # the exit order can still fill
         self.assertEqual(trades['estimated']['status'], 'closed')
@@ -204,6 +206,27 @@ class ExecutionLedgerTests(unittest.TestCase):
         self.assertEqual(list(account['tracks']), ['m-123_h4'])
         self.assertAlmostEqual(sealed['latency_seconds'], 270.0)
 
+    def test_decisions_count_seals_not_ticks_or_partial_fills(self):
+        rows = round_trip(seal=SEAL)
+        rows[0]['qty'] = 3
+        ex.ingest(self.root, 'bot1', [json.dumps(e) for e in rows], now=NOW)
+        issue = {'asset': 'BTC', 'issued_at_utc': '2026-12-13T14:00:30Z'}
+        keys = [SEAL, 'cd' * 32, 'ef' * 32]
+        seals = {key: {'track': 'm', 'issue': issue} for key in keys}
+        def counts():
+            report = ex.reconcile(self.root, seals, no_proof, lambda t, d: 'collecting')
+            self.assertEqual(report['errors'], [])
+            return report['bots']['bot1']['accounts']['paper']['assets']['BTC']
+        self.assertIsNone(counts()['skipped'])
+        decisions = [('deferred', 0), ('opened', 0), ('opened', 0), ('skipped', 1), ('deferred', 2)]
+        with (self.root / 'bot1' / 'opportunities.jsonl').open('w') as stream:
+            for kind, i in decisions:
+                print(json.dumps(dict(bot='bot1', asset='BTC', event=kind, seal=keys[i], reason='asset_busy')), file=stream)
+        out = counts()
+        self.assertEqual([out[k] for k in ('eligible', 'attempted', 'skipped', 'deferred', 'partial_entries', 'closed')],
+                         [3, 1, 1, 1, 1, 1])
+        self.assertEqual(out['skip_reasons'], {'asset_busy': 1})
+
     def test_the_schema_file_matches_the_validator(self):
         schema = json.loads((HERE / 'execution_v1.schema.json').read_text())
         by_type = {v['properties']['type']['const']: v for v in schema['oneOf']}
@@ -289,12 +312,13 @@ def alpaca_order(order_id, side, filled_qty, price, status='filled', client='', 
 
 
 class FakeAlpaca:
-    def __init__(self, orders):
+    def __init__(self, orders, activities=None):
         self.orders, self.requests = orders, []
+        self.activities = activities or []
 
     def __call__(self, request, timeout=None):
         self.requests.append((request.get_method(), request.full_url, dict(request.header_items())))
-        body = json.dumps(self.orders if '/v2/orders' in request.full_url else []).encode()
+        body = json.dumps(self.orders if '/v2/orders' in request.full_url else self.activities).encode()
         return contextlib.closing(io.BytesIO(body))
 
 
@@ -326,8 +350,12 @@ class AlpacaAdapterTests(unittest.TestCase):
             self.assertTrue(fake.requests)
             for method, url, headers in fake.requests:
                 self.assertEqual(method, 'GET')
-                self.assertTrue(url.startswith('https://paper-api.alpaca.markets/v2/orders?'))
-                self.assertIn('status=closed', url)
+                if '/v2/account/activities?' in url:
+                    self.assertTrue(url.startswith('https://paper-api.alpaca.markets/v2/account/activities?'))
+                    self.assertIn('activity_types=FILL%2CCFEE%2CFEE', url)
+                else:
+                    self.assertTrue(url.startswith('https://paper-api.alpaca.markets/v2/orders?'))
+                    self.assertIn('status=closed', url)
             ledger = (Path(tmp) / 'alpaca-paper' / 'ledger.jsonl').read_text()
             self.assertNotIn('not-a-real-secret', ledger)
             self.assertNotIn('PKTESTKEY', ledger)
@@ -352,8 +380,83 @@ class AlpacaAdapterTests(unittest.TestCase):
             account = report['bots']['alpaca-paper']['accounts']['paper']
             self.assertEqual(account['unknown_seals'], 1)        # sealed elsewhere: counted, not evidence here
             self.assertEqual(account['unsealed']['closed'], 2)
+            self.assertEqual(account['unsealed']['fees_estimated'], 1)
+            self.assertEqual(account['unsealed']['fees_pending'], 1)
+            self.assertIsNone(account['unsealed']['mean_net_bps'])
             with self.assertRaisesRegex(ValueError, 'already reports a paper account'):
                 lab_alpaca.sync(tmp, 'alpaca-paper', account='live', env=self.ENV, opener=fake, now=NOW)
+
+    def test_posted_fees_replace_inference_without_changing_ledger_or_double_counting(self):
+        orders = [alpaca_order('buy', 'buy', 2, 100, client=f'pr-{SEAL}-entry'),
+                  alpaca_order('sell', 'sell', 1.997, 100, client=f'pr-{SEAL}-exit-time')]
+        def activity(key, kind, **fields):
+            return dict(id=key, activity_type=kind, status='executed', created_at='2026-12-12T14:02:00Z',
+                        date='2026-12-14', description='never persisted', **fields)
+        fake = FakeAlpaca(orders, [
+            activity('a', 'FILL', symbol='BTC/USD', order_id='buy', side='buy', qty='2', price='100'),
+            activity('b', 'FILL', symbol='BTC/USD', order_id='sell', side='sell', qty='1', price='100'),
+            activity('c', 'FILL', symbol='BTC/USD', order_id='sell', side='sell', qty='.997', price='100'),
+            activity('d', 'CFEE', symbol='BTCUSD', qty='-.003', price='100', net_amount='0'),
+            activity('e', 'CFEE', net_amount='-.25'),
+        ])
+        issue = {'issued_at_utc': '2026-12-12T13:55:00Z', 'fee_bps_per_side': 25, 'trade': {'side': 'long'}}
+        seals = {SEAL: {'track': 'm', 'issue': issue, 'clock': {'filled': True, 'net_bps': -50, 'entry_price': 100}}}
+        with tempfile.TemporaryDirectory() as tmp:
+            def report():
+                result = ex.reconcile(tmp, seals, no_proof, lambda t, d: 'collecting')
+                self.assertEqual(result['errors'], [])
+                return result['bots']['edge']['accounts']['paper']
+            lab_alpaca.sync(tmp, 'edge', env=self.ENV, opener=fake, now=NOW)
+            directory = Path(tmp) / 'edge'
+            ledger = directory / 'ledger.jsonl'
+            original = ledger.read_bytes()
+            pending = report()
+            self.assertEqual((pending['sealed']['fees_pending'], pending['sealed']['days']), (1, 0))
+            self.assertIsNone(pending['sealed']['mean_net_bps'])
+            self.assertIsNone(pending['sealed']['shortfall_bps'])
+            self.assertEqual(pending['costs'], {})
+            fake.activities.append(activity('f', 'CFEE', net_amount='-.25'))
+            for expected in (1, 0):
+                result = lab_alpaca.sync(tmp, 'edge', env=self.ENV, opener=fake, now=NOW, fees_only=True)
+                self.assertEqual(result['activities_added'], expected)
+            confirmed = report()
+            self.assertEqual(ledger.read_bytes(), original)
+            self.assertNotIn('never persisted', (directory / lab_fees.FILE).read_text())
+            self.assertAlmostEqual(confirmed['sealed']['confirmed_net_usd'], -.80)
+            self.assertAlmostEqual(confirmed['sealed']['mean_net_bps'], -40)
+            self.assertEqual(confirmed['sealed']['days'], 1)
+            self.assertAlmostEqual(confirmed['costs']['BTC']['cost_bps_per_side'], 20)
+            fake.activities[-1]['net_amount'] = '-.75'
+            with self.assertRaisesRegex(ValueError, 'Conflicting'):
+                lab_alpaca.sync(tmp, 'edge', env=self.ENV, opener=fake, now=NOW, fees_only=True)
+
+    def test_anonymous_debits_with_two_possible_allocations_stay_pending(self):
+        fills = [dict(order_id=k, qty='1', price='100') for k in ('a', 'b')]
+        self.assertEqual(lab_fees._cash_charges(fills, [{'net_amount': '-.15'}, {'net_amount': '-.25'}]), {})
+        self.assertEqual(lab_fees._cash_charges(fills, [{'net_amount': '-.25'}] * 2), {'a': .25, 'b': .25})
+
+    def test_daily_stock_charges_need_one_trade_and_both_postings(self):
+        events = [dict(type='order', venue='alpaca', account='paper', order_id=k, side=k, asset='NVDA', trade_id='t')
+                  for k in ('buy', 'sell')]
+        rows = {key: dict(activity_type='FILL', order_id=key, side=key, symbol='NVDA', qty='1', price='100',
+                          transaction_time='2026-12-11T14:00:00Z') for key in ('buy', 'sell')}
+        for key, amount in [('CAT', '-0.01'), ('REG', '-0.11')]:
+            self.assertFalse(lab_fees.by_order(events, rows, 'paper'))
+            rows[key] = dict(activity_type='FEE', activity_sub_type=key, date='2026-12-11',
+                             created_at='2026-12-12T01:00:00Z', status='executed', net_amount=amount)
+        posted = lab_fees.by_order(events, rows, 'paper')
+        self.assertAlmostEqual(posted['sell'][2], .12)
+        self.assertFalse(lab_fees.by_order(events, rows, 'live'))
+        rows['other'] = dict(rows['sell'], order_id='other')
+        self.assertFalse(lab_fees.by_order(events, rows, 'paper'))
+
+    def test_activity_cursor_repeats_fail_without_publishing_a_partial_backfill(self):
+        fake = FakeAlpaca([], [dict(id=str(i), activity_type='FILL') for i in range(100)])
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaisesRegex(ValueError, 'pagination stalled'):
+                lab_alpaca.sync(tmp, 'edge', env=self.ENV, opener=fake, now=NOW, fees_only=True)
+            self.assertIn('page_token=99', fake.requests[-1][1])
+            self.assertFalse((Path(tmp) / 'edge' / lab_fees.FILE).exists())
 
     def test_an_unlabelled_bracket_is_one_trade_without_a_phantom_leg(self):
         parent = alpaca_order('p', 'buy', 2, 100.0, symbol='AAPL', asset_class='us_equity', kind='limit',

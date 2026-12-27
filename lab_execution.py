@@ -25,6 +25,7 @@ from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import lab_fees
 import starter_forward_timer as timer
 
 SCHEMA = 'priceranger.execution.v1'
@@ -400,7 +401,35 @@ def exits_done(exits, fills, closed_by):
     return True
 
 
-def build_trades(events):
+def reconcile_fees(trade, fills, posted, in_kind):
+    """An inferred coin difference can close a position, but cannot prove the round-trip cost."""
+    if trade['venue'] == 'alpaca' and any(f['event_id'].startswith('alpaca:fill:') for f in fills):
+        cash = coin = 0.
+        for f in fills:
+            record = posted.get(f['order_id'])
+            if record is None:
+                break
+            qty, value, usd, withheld = record
+            if (not math.isclose(qty, f['qty'], rel_tol=1e-9)
+                    or not math.isclose(value, f['qty'] * f['price'], abs_tol=.005)):
+                break
+            cash += usd
+            coin += withheld
+        else:
+            if math.isclose(coin, in_kind, abs_tol=1e-10):
+                trade.update(fee_status='confirmed', fees_reported=True, cash_fees=cash,
+                             fees=cash + coin * trade['exit_price'])
+                return
+        estimated = all(f.get('meta', {}).get('fee_source') == 'estimate' for f in fills)
+        trade['fee_status'] = 'estimated' if estimated else 'pending'
+    elif any(f.get('meta', {}).get('fee_source') == 'estimate' for f in fills):
+        trade['fee_status'] = 'estimated'
+    else:
+        trade['fee_status'] = 'confirmed' if trade['fees_reported'] else 'pending'
+    trade['fees_reported'] = trade['fee_status'] == 'confirmed'
+
+
+def build_trades(events, posted=None):
     """Orders grouped by trade_id into round trips, with fills, fees and status."""
     orders, fills, closed_by = {}, defaultdict(list), {}
     for e in events:
@@ -439,7 +468,9 @@ def build_trades(events):
         entry_price, entry_qty = vwap(entry_fills)
         exit_price, exit_qty = vwap(exit_fills)
         all_fills = entry_fills + exit_fills
+        requested = sum(o['qty'] for o in entries)
         trade.update(entry_price=entry_price, entry_qty=entry_qty, exit_price=exit_price, exit_qty=exit_qty,
+                     partial_entry=0 < entry_qty < requested * (1 - QTY_TOLERANCE),
                      entry_kind=entries[0]['kind'], entry_limit=entries[0].get('limit_price'),
                      first_fill_at=min((f['at_utc'] for f in entry_fills), default=None),
                      closed_at=max((f['at_utc'] for f in exit_fills), default=None),
@@ -467,8 +498,13 @@ def build_trades(events):
             sign = 1 if trade['side'] == 'long' else -1
             entry_notional, exit_notional = entry_price * entry_qty, exit_price * exit_qty
             trade['gross_bps'] = sign * (exit_price / entry_price - 1.0) * 1e4
-            trade['net_bps'] = trade['gross_bps'] - trade['fees'] / entry_notional * 1e4
-            trade['fee_bps_per_side'] = trade['fees'] / (entry_notional + exit_notional) * 1e4
+            reconcile_fees(trade, all_fills, posted or {}, in_kind)
+            trade['net_bps'] = trade['fee_bps_per_side'] = None
+            if trade['fee_status'] == 'confirmed':
+                trade['net_bps'] = trade['gross_bps'] - trade['fees'] / entry_notional * 1e4
+                trade['fee_bps_per_side'] = trade['fees'] / (entry_notional + exit_notional) * 1e4
+                if 'cash_fees' in trade:
+                    trade['net_usd'] = sign * (exit_notional - entry_notional) - trade['cash_fees']
         else:
             trade['status'] = 'open'
         if trade['problems']:
@@ -501,7 +537,7 @@ def link(trade, seals):
         out['fill_agreement'] = {(True, True): 'both', (True, False): 'clock_only', (False, True): 'venue_only',
                                  (False, False): 'neither'}[bool(clock.get('filled')), venue_filled]
         out['clock_net_bps'] = clock.get('net_bps') if clock.get('filled') else None
-        if trade.get('status') == 'closed' and out['clock_net_bps'] is not None:
+        if trade.get('status') == 'closed' and trade.get('net_bps') is not None and out['clock_net_bps'] is not None:
             out['shortfall_bps'] = out['clock_net_bps'] - trade['net_bps']
     return out
 
@@ -512,7 +548,8 @@ def mean(values):
 
 
 def summarize(trades, proof, verdict):
-    closed = [t for t in trades if t['status'] == 'closed']
+    completed = [t for t in trades if t['status'] == 'closed']
+    closed = [t for t in completed if t['fee_status'] == 'confirmed']
     days = defaultdict(list)
     for t in closed:
         days[t['first_fill_at'][:10]].append(t['net_bps'])
@@ -520,14 +557,20 @@ def summarize(trades, proof, verdict):
     for t in trades:
         if t.get('link') == 'sealed':
             agreement[t['fill_agreement']] += 1
-    out = {'trades': len(trades), 'closed': len(closed), 'open': sum(t['status'] == 'open' for t in trades),
+    out = {'trades': len(trades), 'closed': len(completed), 'open': sum(t['status'] == 'open' for t in trades),
+           'partial_entries': sum(t['partial_entry'] for t in trades),
+           'fees_confirmed': len(closed),
+           'fees_estimated': sum(t['fee_status'] == 'estimated' for t in completed),
+           'fees_pending': sum(t['fee_status'] == 'pending' for t in completed),
+           'confirmed_net_usd': sum(t['net_usd'] for t in closed)
+           if closed and all('net_usd' in t for t in closed) else None,
            'unfilled': sum(t['status'] == 'unfilled' for t in trades),
            'working': sum(t['status'] == 'working' for t in trades),
            'win_pct': 100 * statistics.fmean(t['net_bps'] > 0 for t in closed) if closed else None,
            'mean_net_bps': mean(t['net_bps'] for t in closed),
-           'total_net_pct': sum(t['net_bps'] for t in closed) / 100,
-           'fees_unreported': sum(not t['fees_reported'] for t in closed),
-           'fees_in_kind': sum(bool(t.get('fee_in_kind_qty')) for t in closed),
+           'total_net_pct': sum(t['net_bps'] for t in closed) / 100 if closed else None,
+           'fees_unreported': len(completed) - len(closed),
+           'fees_in_kind': sum(bool(t.get('fee_in_kind_qty')) for t in completed),
            'fee_actual_bps': mean(t.get('fee_bps_per_side') for t in closed),
            'fee_assumed_bps': mean(t.get('fee_assumed_bps') for t in closed),
            'entry_slippage_bps': mean(t.get('entry_slippage_bps') for t in trades),
@@ -547,7 +590,8 @@ def measured_costs(trades):
     is fee_assumed + shortfall / 2: fees, slippage and timing as the account actually paid them."""
     by_asset = defaultdict(list)
     for t in trades:
-        if t['status'] == 'closed' and t.get('shortfall_bps') is not None and t.get('fee_assumed_bps') is not None:
+        if (t['status'] == 'closed' and t['fee_status'] == 'confirmed' and t.get('shortfall_bps') is not None
+                and t.get('fee_assumed_bps') is not None):
             by_asset[t['asset']].append(t)
     return {asset: {'trades': len(items),
                     'cost_bps_per_side': mean(t['fee_assumed_bps'] + t['shortfall_bps'] / 2 for t in items),
@@ -568,6 +612,61 @@ def reconcile(root, seals, proof, verdict):
     return out
 
 
+def opportunities(directory, seals, accounts):
+    """Only explicit decisions on verified seals are eligible. Missing orders are not evidence of a skip."""
+    path = directory / 'opportunities.jsonl'
+    decisions = {}
+    if not path.is_file():
+        return decisions
+    with path.open(encoding='utf-8') as stream:
+        for n, line in enumerate(stream, 1):
+            if not line.endswith('\n'):
+                break
+            record = json.loads(line)
+            kind = record.get('event')
+            if kind not in ('opened', 'skipped', 'deferred'):
+                continue
+            seal = record.get('seal')
+            account = record.get('account') or (next(iter(accounts)) if len(accounts) == 1 else None)
+            if (record.get('bot') != directory.name or account not in ACCOUNTS or seal not in seals
+                    or record.get('asset') != seals[seal]['issue']['asset']):
+                raise ValueError(f'{path.name}:{n}: bot, account, asset or seal mismatch')
+            key = account, seal
+            reason = identifier(record, 'reason') if kind == 'skipped' else None
+            previous = decisions.get(key)
+            if previous and previous[0] != 'deferred' and previous != (kind, reason):
+                raise ValueError(f'{path.name}:{n}: conflicting decisions for one seal')
+            decisions[key] = kind, reason
+    return decisions
+
+
+def participation(account, decisions, trades, seals):
+    grouped = defaultdict(dict)
+    for (owner, seal), outcome in decisions.items():
+        if owner == account:
+            grouped[seals[seal]['issue']['asset']][seal] = outcome
+    for trade in trades:
+        asset, seal = trade['asset'], trade['seal']
+        prior = grouped[asset].get(seal)
+        if prior and prior[0] == 'skipped':
+            raise ValueError('Reported skip conflicts with a sealed entry order')
+        grouped[asset][seal] = 'opened', None
+    out = {}
+    for asset, items in sorted(grouped.items()):
+        reasons = defaultdict(int)
+        for kind, reason in items.values():
+            if kind == 'skipped':
+                reasons[reason] += 1
+        observed = any((account, seal) in decisions for seal in items)
+        out[asset] = {
+            'eligible': len(items) if observed else None,
+            'attempted': sum(kind == 'opened' for kind, _ in items.values()),
+            'skipped': sum(reasons.values()) if observed else None, 'skip_reasons': dict(reasons),
+            'deferred': sum(kind == 'deferred' for kind, _ in items.values()) if observed else None,
+        }
+    return out
+
+
 def reconcile_bot(root, name, seals, proof, verdict, errors):
     events, problem = read_ledger(root / name / 'ledger.jsonl')
     if problem:
@@ -578,32 +677,40 @@ def reconcile_bot(root, name, seals, proof, verdict, errors):
     except (OSError, ValueError):
         pending = inbox.stat().st_size if inbox.is_file() else 0
     try:
-        rejected = sum(1 for _ in (root / name / 'rejected.jsonl').open(encoding='utf-8'))
-    except OSError:
+        with (root / name / 'rejected.jsonl').open(encoding='utf-8') as stream:
+            rejected = sum(1 for _ in stream)
+    except FileNotFoundError:
         rejected = 0
-    trades = build_trades(events)
+    owner, rows = lab_fees.read(root / name)
+    posted = lab_fees.by_order(events, rows, owner)
+    trades = build_trades(events, posted)
+    decisions = opportunities(root / name, seals, {e['account'] for e in events})
     for t in trades:
         t.update(link(t, seals))
     accounts = {}
     for account in ACCOUNTS:
         mine = [t for t in trades if t['account'] == account and t['status'] != 'invalid']
-        if not mine:
+        if not mine and not any(owner == account for owner, _ in decisions):
             continue
         sealed = [t for t in mine if t['link'] == 'sealed']
         by_track = defaultdict(list)
         for t in sealed:
             by_track[t['track']].append(t)
+        assets = participation(account, decisions, sealed, seals)
+        for asset, counts in assets.items():
+            counts.update(summarize([t for t in sealed if t['asset'] == asset], proof, verdict))
         accounts[account] = {
             'venues': sorted({t['venue'] for t in mine}),
             'sealed': summarize(sealed, proof, verdict),
             'unsealed': summarize([t for t in mine if t['link'] != 'sealed'], proof, verdict),
             'tracks': {track: summarize(items, proof, verdict) for track, items in sorted(by_track.items())},
+            'assets': assets,
             'costs': measured_costs(sealed),
             'side_mismatches': sum(not t['side_matches'] for t in sealed),
             'unknown_seals': sum(t['link'] == 'unknown_seal' for t in mine)}
     keep = ('trade_id', 'account', 'venue', 'asset', 'side', 'status', 'link', 'track', 'opened_at', 'closed_at',
             'entry_price', 'exit_price', 'net_bps', 'fee_bps_per_side', 'fill_agreement', 'entry_slippage_bps',
-            'shortfall_bps', 'clock_net_bps', 'exit_reason', 'problems')
+            'shortfall_bps', 'clock_net_bps', 'exit_reason', 'problems', 'fee_status', 'net_usd', 'partial_entry')
     result = {'events': len(events), 'rejected': rejected, 'inbox_pending_bytes': max(0, pending),
               'intact': problem is None, 'accounts': accounts,
               'recent': [{k: t.get(k) for k in keep} for t in trades[-10:][::-1]]}

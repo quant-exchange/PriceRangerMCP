@@ -49,6 +49,10 @@ svg.chart{width:100%;height:auto;max-height:310px;display:block;background:#0d15
 .replay-comparison :is(th,td){white-space:nowrap;padding:6px 4px}
 .replay-comparison tr>:not(:first-child){text-align:right}
 .replay-comparison tbody th{color:var(--muted);font-weight:500}
+#accounts table{overflow-wrap:normal;font-variant-numeric:tabular-nums}
+#accounts :is(th,td){white-space:nowrap}
+#accounts .tablewrap{margin:8px 0 14px}
+#accounts .proof{border-top:1px solid var(--border);padding-top:12px}
 details{margin-top:12px}summary{cursor:pointer;color:var(--cyan)}.clock-grid,.planner-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}.clock-grid>*,.planner-grid>*{min-width:0}
 .rules{list-style:none;padding:0;margin:10px 0 0;display:grid;gap:8px}.rules li{background:#0d151e;border:1px solid var(--border);border-radius:8px;padding:9px 11px;font-size:13px}
 .rules .tag{display:inline-block;padding:2px 6px;border-radius:4px;font:600 11px ui-monospace,SFMono-Regular,Consolas,monospace;margin-right:7px;border:1px solid var(--border)}
@@ -171,7 +175,7 @@ python priceranger_lab.py proof</pre>
 <div id="manage-clock" class="manage" hidden><div></div></div>
 <div id="forward"></div></section>
 <details class="tool" id="accounts-section"><summary><span class="kicker">05 / ACCOUNTS</span>Compare bot reports with seals</summary>
-<p class="muted">Each bot&apos;s own reports (self-reported, hash-chained), joined to the sealed forward record its orders name: fills, entry slippage, fees and shortfall against the clock. Unsealed trades are counted apart and are never model evidence.</p>
+<p class="muted">Compare orders with the original seals. Only closed trades with confirmed fees count toward net results, proof and measured costs. Unsealed trades are separate. These local reports are not an independent audit.</p>
 <div id="accounts"></div></details>
 <details class="tool" id="planner-section"><summary><span class="kicker">06 / STRATEGY</span>Simulate costs, entries &amp; stops</summary>
 <p class="muted">Try increasing the round-trip cost from 2 to 10 basis points (0.02% to 0.10%). Watch the break-even win rate change. No orders are placed.</p>
@@ -663,20 +667,39 @@ function renderExecutions(){
  // Each table scrolls inside the card; a trade id is a 64-hex seal, so show its head and keep the rest on hover.
  const wrapped=(parent,heads,rows)=>{const w=make('div',null,'tablewrap');table(w,heads,rows);parent.append(w);return w.querySelector('table')};
  const shortId=id=>id&&id.length>24?`${id.slice(0,17)}…`:id;
+ const usd=n=>n==null?'—':n.toLocaleString('en-US',{style:'currency',currency:'USD'});
+ const feeCounts=s=>`${s.fees_confirmed} confirmed · ${s.fees_estimated} estimated · ${s.fees_pending} pending`;
  if(!bots.length){box.append(make('p','No bot reports yet. Sync an Alpaca account with “alpaca --bot NAME”, or have any bot append priceranger.execution.v1 lines to executions/<bot>/inbox.jsonl. An order that names the sealed record it acted on (on Alpaca: client_order_id pr-<seal>-entry) is reconciled against the clock.','muted'));return}
  for(const [name,b] of bots){const card=make('div',null,'proof');
   card.append(make('strong',`${name} · ${b.events} event${b.events===1?'':'s'} · ${b.intact?'chain intact':'chain broken'}${b.rejected?` · ${b.rejected} line${b.rejected===1?'':'s'} refused`:''}${b.inbox_pending_bytes?' · new lines waiting for ingest':''}`,b.intact?null:'red'));
   for(const [account,a] of Object.entries(b.accounts||{})){const s=a.sealed,u=a.unsealed;
    card.append(make('p',`${account.toUpperCase()} · ${a.venues.join(', ')} · ${s.trades} sealed trade${s.trades===1?'':'s'} · ${u.trades} unsealed${a.side_mismatches?` · ${a.side_mismatches} against the sealed side`:''}${a.unknown_seals?` · ${a.unknown_seals} naming a seal this workspace does not hold`:''}`,'muted'));
-   if(s.trades){const agree=Object.entries(s.fill_agreement).map(([k,v])=>`${v} ${AGREE[k]||k}`).join(' · ')||'none settled';
-    wrapped(card,['Closed','Fill agreement','Entry slippage','Fees a side: actual / sealed','Shortfall vs clock','Net a trade','Day-level'],
-     [[`${s.closed} of ${s.trades}`,agree,bps(s.entry_slippage_bps),`${bps(s.fee_actual_bps)} / ${bps(s.fee_assumed_bps)}`,bps(s.shortfall_bps),bps(s.mean_net_bps),
+   const assets=Object.entries(a.assets);
+   if(assets.length){
+    wrapped(card,['Asset','Eligible','Attempted','Skipped','Deferred','Unfilled','Partial entries','Completed'],
+     assets.map(([asset,x])=>[asset,x.eligible??'—',x.attempted,x.skipped??'—',x.deferred??'—',x.unfilled,x.partial_entries,x.closed]));
+    card.append(make('small','Eligible counts observed decisions, not every forecast. A dash means no decision log. Partial entries can also be completed trades. Active orders may not yet have a broker report.'));
+    for(const [asset,x] of assets){
+     const reasons=Object.entries(x.skip_reasons).map(([reason,n])=>`${n} ${reason.replaceAll('_',' ')}`);
+     if(reasons.length)card.append(make('p',`${asset} skipped: ${reasons.join(' · ')}`,'muted'));
+    }
+   }
+   if(s.trades){
+    card.append(make('div',`Closed trade fees: ${feeCounts(s)}. ${s.fees_unreported?'Estimated or missing fees are excluded, not treated as zero. ':''}${s.confirmed_net_usd==null?'':`Confirmed subtotal: ${usd(s.confirmed_net_usd)} for ${s.fees_confirmed} of ${s.closed} closed trades.`}`,
+      'verdict-banner '+(s.fees_unreported?'warn':'good')));
+    wrapped(card,['Asset','Confirmed','Estimated','Pending','Net / confirmed trade','Confirmed USD','Measured cost / side'],
+     assets.map(([asset,x])=>[asset,x.fees_confirmed,x.fees_estimated,x.fees_pending,bps(x.mean_net_bps),usd(x.confirmed_net_usd),
+       a.costs[asset]?`${bps(a.costs[asset].cost_bps_per_side)} (${a.costs[asset].trades} matched)`:'—']));
+    card.append(make('small','Measured cost includes timing and slippage, not just fees. The replay cost floor still applies.'));
+    const agree=Object.entries(s.fill_agreement).map(([k,v])=>`${v} ${AGREE[k]||k}`).join(' · ')||'none settled';
+    card.append(make('p',`Fill agreement on reported attempts: ${agree}.`,'muted'));
+    wrapped(card,['Entry slippage','Fees a side: confirmed / sealed','Shortfall vs clock','Net / confirmed trade','Day-level'],
+     [[bps(s.entry_slippage_bps),`${bps(s.fee_actual_bps)} / ${bps(s.fee_assumed_bps)}`,bps(s.shortfall_bps),bps(s.mean_net_bps),
        s.t==null?`${s.days} day${s.days===1?'':'s'}`:`t = ${s.t.toFixed(2)} · ${TRADE_VERDICT[s.verdict]||''}`]]);
-    if(s.fees_unreported)card.append(make('small',`${s.fees_unreported} closed trade${s.fees_unreported===1?'':'s'} without venue fees: net is before those fees.`))
-    if(s.fees_in_kind)card.append(make('small',` ${s.fees_in_kind} closed long${s.fees_in_kind===1?'':'s'} paid the venue’s fee in coin: the remainder it could not sell counts as that fee.`))}
-   if(u.closed)card.append(make('p',`Unsealed: ${u.closed} closed · mean ${bps(u.mean_net_bps)} a trade · ${pct(u.win_pct)} winners. Account results, not model evidence.`,'muted'))}
-  if(b.recent.length){const t=wrapped(card,['Trade','Asset','Side','Status','Link','Entry → exit','Net','Slippage','Shortfall'],b.recent.map(t=>[shortId(t.trade_id),t.asset,t.side||'',t.status,t.link==='sealed'?`sealed · ${t.track}`:t.link,
-   t.entry_price==null?'':`${price(t.entry_price)} → ${price(t.exit_price)}`,bps(t.net_bps),bps(t.entry_slippage_bps),bps(t.shortfall_bps)]));
+   }
+   if(u.closed)card.append(make('p',`Unsealed: ${u.closed} closed · fees: ${feeCounts(u)} · mean ${bps(u.mean_net_bps)} per confirmed trade · ${pct(u.win_pct)} winners. Account results, not model evidence.`,'muted'))}
+  if(b.recent.length){const t=wrapped(card,['Trade','Asset','Side','Status','Link','Entry → exit','Fees','Net','Slippage','Shortfall'],b.recent.map(t=>[shortId(t.trade_id),t.asset,t.side||'',t.status+(t.partial_entry?' · partial entry':''),t.link==='sealed'?`sealed · ${t.track}`:t.link,
+   t.entry_price==null?'':`${price(t.entry_price)} → ${price(t.exit_price)}`,t.fee_status||'—',bps(t.net_bps),bps(t.entry_slippage_bps),bps(t.shortfall_bps)]));
    [...t.tBodies[0].rows].forEach((row,i)=>{row.cells[0].title=b.recent[i].trade_id})}
   box.append(card)}
 }
@@ -694,6 +717,7 @@ function renderLoop(asset,h){
  const last=(runs.find(r=>r.id===selected)||runs.at(-1))?.assets[asset].summary;
  const clock=state.clocks.find(c=>c.asset===asset&&c.horizon===h&&c.model===track),proof=(state.tracks||{})[track],strat=proof?.strategy;
  const trades=loopTrades(track),traded=trades.reduce((n,t)=>n+t.s.trades,0),closed=trades.reduce((n,t)=>n+t.s.closed,0);
+ const confirmed=trades.reduce((n,t)=>n+t.s.fees_confirmed,0);
  const band=clock?.band||runs.at(-1)?.band,flag=band?` --band ${band}`:'';
  const conn=state.connection||{},model=stem?`${stem}.py`:'your_model.py',args=`--model ${model} --assets ${asset||'ASSET'} --horizon ${h}${flag}`;
  const evalCmd=`python priceranger_lab.py eval ${args} --end YYYY-MM-DD`;
@@ -709,8 +733,8 @@ function renderLoop(asset,h){
    !clock?'no forward record':!clock.settled?'waiting for the first close'
    :`${clock.settled} settled · ${proof?.days??0} day${proof?.days===1?'':'s'}${strat?` · ${bps(strat.mean_net_bps)} a trade`:proof?.t!=null?` · t ${proof.t.toFixed(2)}`:''}`,
    'the clock settles each seal once its close prints','forward'],
-  ['Accounts',!traded?null:!closed?'wait':trades.some(t=>t.s.mean_net_bps>0)?'good':'bad',
-   !traded?'no account orders name these seals':`${traded} trade${traded===1?'':'s'} · ${closed} closed`,
+  ['Accounts',!traded?null:!confirmed?'wait':trades.some(t=>t.s.mean_net_bps>0)?'good':'bad',
+   !traded?'no account orders name these seals':`${closed} closed · ${confirmed} with confirmed fees`,
    'python priceranger_lab.py alpaca --bot NAME   (an order that names its seal, client_order_id pr-<seal>-entry, links back here)','accounts']];
  const first=steps.findIndex(s=>!s[1]),word={good:'in favour',bad:'against',wait:'waiting'};
  steps.forEach(([label,status,detail,,target],i)=>{const li=make('li',null,status||(i===first?'next':'locked')),b=make('button');b.type='button';
@@ -728,7 +752,7 @@ function renderLoop(asset,h){
    return
  }
  for(const {bot,account,s} of trades){const agree=Object.entries(s.fill_agreement||{}).map(([k,v])=>`${v} ${AGREE[k]||k}`).join(', ')||'none settled yet';
-  full.append(make('p',`Full loop · ${clock.sealed} sealed → ${clock.settled} settled → ${s.trades} traded by ${bot} (${account}) · ${s.closed} closed · fill agreement: ${agree} · entry slippage ${bps(s.entry_slippage_bps)} · shortfall vs clock ${bps(s.shortfall_bps)} · net ${bps(s.mean_net_bps)} a trade.`,s.closed&&s.mean_net_bps>0?'mint':'muted'))}
+  full.append(make('p',`Full loop · ${clock.sealed} sealed → ${clock.settled} settled → ${s.trades} reported by ${bot} (${account}) · ${s.closed} closed · fees: ${s.fees_confirmed} confirmed, ${s.fees_pending} pending, ${s.fees_estimated} estimated · fill agreement: ${agree} · entry slippage ${bps(s.entry_slippage_bps)} · shortfall vs clock ${bps(s.shortfall_bps)} · net ${bps(s.mean_net_bps)} per confirmed trade.`,s.mean_net_bps>0?'mint':'muted'))}
 }
 function plannerConfig(){
  return {

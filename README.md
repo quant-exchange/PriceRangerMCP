@@ -429,8 +429,10 @@ sealed order would have done:
   neither filled, or the clock is still pending.
 - **Entry slippage.** The account's entry against the sealed limit (or the clock's fill), in basis points; positive
   means the account paid more than the seal.
-- **Fees.** Actual fees a side against the cost sealed with the order. When a venue takes a crypto buy's fee in
-  coin, the coin it kept counts as that fee (see [Close the Loop](#5-close-the-loop-paper-and-live-accounts-alpaca-first-any-venue)).
+- **Fees.** A trade can close before its fees post. Only **confirmed** closed trades count toward
+  net results, win rate, day-level proof, implementation shortfall and measured costs.
+  **Pending** means missing or ambiguous evidence. **Estimated** means an explicit estimate, not a receipt.
+  Neither is counted as zero. The confirmed USD subtotal is not the entire account's P&L.
 - **Implementation shortfall.** The clock's net minus the account's net: how much the real fills, fees and timing
   cost (or saved) against the sealed record.
 - **Latency and the day-level test.** Time from seal to first fill, and the account's own net by day, held to the
@@ -614,7 +616,7 @@ slippage and fees. Model Lab reconciles the two trade by trade, so the intellige
 
 ```bash
 python priceranger_lab.py alpaca --bot my-alpaca-paper                      # paper by default; --account live for live
-python priceranger_lab.py alpaca --bot my-alpaca-paper --crypto-fee-bps 25  # Alpaca does not attribute crypto fees per order
+python priceranger_lab.py alpaca --bot my-alpaca-paper --fees-only --days 30  # backfill activities only
 python priceranger_lab.py exec report                                       # the reconciliation as JSON (also in the dashboard)
 ```
 
@@ -624,10 +626,29 @@ seal in its `client_order_id`: `pr-<seal sha256>-entry` for the order that opens
 `pr-<seal sha256>-exit-<tag>` for one that closes it. Bracket legs inherit their parent's seal. The seal is the
 `sha256` in the issue file `forward` wrote: `forward_ledger/<track>/issues/<ASSET>/<YYYYMMDDTHH>.json`.
 
-**Crypto fees paid in coin.** Alpaca takes a crypto buy's fee out of the coin received, so a long holds, and can
-sell, a little less than it bought. A long whose exits are all done and sold within 0.5% of its entry counts as
-closed, and the coin the venue kept counts as the buy's fee unless the entry already reports one (`--crypto-fee-bps`
-estimates both sides instead). Alpaca does not report the sale's fee, charged in dollars, per order.
+**Alpaca fee reconciliation.** Sync also pages through `FILL`, `CFEE` and `FEE` activities.
+It saves only accounting fields in a checksummed `executions/<bot>/alpaca-activities.json`.
+Use `--fees-only --days N` for older history. It does not re-ingest orders or edit the execution
+ledger, saved replays or seals. The default sync revisits recent days for late charges.
+
+- A crypto long can close with up to 0.5% less coin sold than bought. To confirm it, the Lab matches
+  partial fills to order quantities and values, verifies the coin withheld against the difference and
+  deducts posted USD sale charges **once**. A quantity difference alone does not prove fees.
+- Anonymous USD crypto charges must balance against the day's sell fills. Published fee tiers can
+  disambiguate posted amounts, never manufacture a missing fee. The Lab attributes daily CAT and REG
+  charges only when they belong to a single equity trade with one sell order. Ambiguous days stay pending.
+- An optional `--crypto-fee-bps` estimate is never a substitute for posted charges. Use one bot
+  folder per account. Treat the activity file as private, just like the order ledger.
+
+**Participation in 05 / Accounts.** Attempted means a reported entry, not necessarily a fill.
+Unfilled entries are distinct from skipped opportunities. A partially filled entry can also be a
+completed trade. Eligible, skipped and deferred counts require the bot's decision log; a dash means
+unknown, not zero. The Lab never infers eligibility from the full forecast history.
+
+Optionally provide `executions/<bot>/opportunities.jsonl`, one JSON record per decision, with
+`bot`, `account`, `asset`, verified `seal`, and `event` (`opened`, `skipped` with a `reason`, or
+`deferred`). Only a single-account ledger can omit `account`. Repeated observations count once;
+a later open or skip resolves a deferral. This log is read-only context, not proof of a fill.
 
 **Any other venue or bot, in any language.** Append one JSON object per line to `executions/<bot>/inbox.jsonl`
 (open, append, close) in the schema `priceranger.execution.v1` ([`execution_v1.schema.json`](execution_v1.schema.json)):
@@ -666,7 +687,7 @@ the chain cannot prove the venue's numbers. Keep credentials out of reports; a `
 refused.
 
 **Feed what you paid back into replay.** `eval --costs-from BOT` replays each asset at the cost per side that bot's
-account really paid. On every sealed round trip that both the clock and the account filled, that is the clock's
+account really paid. On every fee-confirmed sealed round trip that both the clock and the account filled, that is the clock's
 assumed cost plus half the shortfall: fees, slippage and timing as the account paid them, averaged per asset from
 whichever of the bot's accounts has the most. It applies once an asset has **10** such round trips, and it **never
 goes below** the default or `--fee-bps`: paper fills are simulated, and a few lucky fills must not make a replay look
@@ -870,7 +891,7 @@ virtual environment: installing the updated requirements does not remove older p
 | `starter_tree_model.py` & `starter_neural_model.py` | Standalone walk-forward baselines: a boosted quantile tree (XGBoost or scikit-learn) and a pure-NumPy neural net, 1H or 4H | Token |
 | `priceranger_band_check.py` | Grades PriceRanger's published 90% band against EWMA, GARCH(1,1) and a time-of-day EWMA: the same script our server runs for the public scorecard | Token |
 | `lab_execution.py` & `execution_v1.schema.json` | Execution feedback: the `priceranger.execution.v1` schema any paper or live bot reports in, the hash-chained ledger, and the three-way reconciliation (replay, sealed clock, account) | None |
-| `lab_alpaca.py` | Read-only Alpaca sync (GET requests only): finished paper or live orders reported in that schema, linked to seals by `client_order_id` | Your Alpaca keys, never stored |
+| `lab_alpaca.py` & `lab_fees.py` | Read-only Alpaca sync (GET requests only): finished orders, partial fills and posted fees, linked to seals by `client_order_id` | Your Alpaca keys, never stored |
 | `starter_forward_timer.py` | SHA-256 write-once forward clock (bands and trades) used by Model Lab and standalone runs | Token for live seals |
 | `Dockerfile`, `docker-compose.yml` & `docker-entrypoint.sh` | One image with the Lab, the starter models and the research stack (see "Run the Lab in Docker") | Token at run time for live data |
 | `requirements-lab.txt` | The research stack the image ships (NumPy, pandas, SciPy, scikit-learn, XGBoost, Qiskit, statsmodels, arch, JupyterLab) | None |
