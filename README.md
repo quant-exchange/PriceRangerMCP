@@ -128,8 +128,8 @@ your user id differs.
 - **Serving the dashboard to another machine:** `serve` accepts `--allow-hosts nas.local,192.168.1.230`
   to widen the `Host` check that otherwise refuses everything but loopback. Names match
   case-insensitively, and an IPv6 address goes in brackets, as a browser sends it (`[fd00::5]`). The
-  check is never disabled and the private per-launch URL is still the only credential, so only name
-  hosts on a network you control.
+  check is never disabled. Anyone with the private URL can manage this workspace by default.
+  Use `serve --read-only` for a viewer and only name hosts on a network you control.
   Publishing the port is the other half. Compose and the README publish `127.0.0.1:8765` only, which
   no other machine can reach, so a container also needs `ports: ["8765:8765"]` in `docker-compose.yml`
   (or `docker run -p 8765:8765 ...`). That listens on all host interfaces, so restrict it with the
@@ -149,7 +149,7 @@ docker run --rm -e PRICERANGER_TOKEN -v priceranger-lab:/workspace priceranger-l
 docker run --rm -it -e PRICERANGER_TOKEN -v priceranger-lab:/workspace -p 127.0.0.1:8765:8765 priceranger-lab serve
 ```
 
-**Commands:** `demo`, `serve`, `connect`, `eval`, `forward`, `settle`, `proof`, `exec`, `alpaca`, `notes`, `note`, `timer`,
+**Commands:** `demo`, `serve`, `connect`, `eval`, `forward`, `settle`, `proof`, `manage`, `exec`, `alpaca`, `notes`, `note`, `timer`,
 `tree`, `neural`, `band-check`, `quickstart`, `notebook`, `test`, `versions` and `shell`. Run the image with
 no command to list them.
 
@@ -214,6 +214,41 @@ graded), [`lab_quantile.md`](lab_quantile.md) (regime quantiles) and [`lab_trend
      **`MISS`**, preventing fake "wins."
 
 ---
+
+#### Keep your workspace tidy
+
+Select a row in **02 / Iterations → Manage selected attempt**. Choose just that replay or
+the whole **track**: one model version, benchmark and horizon across all assets. **04 / Forward
+clock** also manages tracks with no replay. Use **Active** and **Archived** in 02 to switch
+both panels. An active track means seals are allowed, not that a watcher is running.
+
+- **Archive** keeps the results available in Archived. The last active replay pauses new
+  seals on its track. If another active replay shares it, the clock stays active.
+- **Restore** an archived replay to allow new seals again, or restore a track to bring back
+  all its archived replays. A running, updated watcher can resume on its next tick.
+- **Delete** permanently removes the selection from the dashboard, not the disk. Deleting a
+  whole track or its last remaining replay retires that exact track permanently. If only archived
+  siblings remain, the track stays paused. Deleted replays cannot be restored. Use Archive if unsure.
+- Saved results, checksums, source files and account reports are not erased. `proof` still counts
+  every attempt, including hidden ones. Existing seals can still settle. Nothing here controls
+  an external bot or its orders.
+
+**Update and restart older watchers first.** An old process or a separate copy of the timer cannot
+honor these controls until updated. Use the same `--runs-dir` and `--ledger-dir` across commands.
+Standalone timer tracks use the filename, not a version hash. Manage those separately in 04;
+the Lab never guesses which replay they belong to.
+
+```bash
+python priceranger_lab.py manage list
+# Copy an exact ID from the list. Preview any change by omitting --yes.
+python priceranger_lab.py manage archive --run REPLAY_ID --yes
+python priceranger_lab.py manage restore --run REPLAY_ID --yes
+python priceranger_lab.py manage archive --track TRACK_ID --yes
+python priceranger_lab.py manage delete --track TRACK_ID --yes
+```
+
+Track IDs include `@band` and `_h4` when applicable. The state file is
+`forward_ledger/.lab-lifecycle.json`; back it up with the ledger. Keep the dashboard URL private.
 
 ### Step 2: ROI % Goal, Stop-Out Risk & When to Cancel Exchange Limit Orders
 
@@ -513,7 +548,7 @@ set PRICERANGER_TOKEN=your_personal_token
 
 ### 4. Run the Full Member Loop (Two Terminals)
 
-**Terminal 1: Launch the read-only local dashboard** (never receives your token):
+**Terminal 1: Launch the local dashboard** (never receives your token; add `--read-only` to disable workspace changes):
 ```bash
 python priceranger_lab.py serve --open
 ```

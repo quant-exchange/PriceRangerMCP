@@ -39,6 +39,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -365,6 +366,53 @@ def ledger_key(model_name: str, horizon: int = 1) -> str:
     return model_name if int(horizon) == 1 else f'{model_name}_h{int(horizon)}'
 
 
+LIFECYCLE = '.lab-lifecycle.json'
+
+
+def lifecycle(ledger_dir: Path) -> dict:
+    """Shared by the Lab dashboard, CLI and standalone timer. Invalid state must not restart a clock."""
+    try:
+        state = json.loads((ledger_dir / LIFECYCLE).read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        return {'runs': {}, 'tracks': {}}
+    if not isinstance(state, dict) or set(state) != {'runs', 'tracks'} or not all(
+        isinstance(items, dict) and all(v in ('archived', 'deleted') for v in items.values())
+        for items in state.values()
+    ):
+        raise ValueError('Invalid Lab lifecycle file; refusing to assume tracks are active')
+    return state
+
+
+def track_status(ledger_dir: Path, key: str) -> str:
+    return lifecycle(ledger_dir)['tracks'].get(key, 'active')
+
+
+@contextmanager
+def lifecycle_lock(ledger_dir: Path):
+    """Serialize lifecycle updates with the final seal/replay write, never with model inference."""
+    ledger_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with (ledger_dir / '.lab-lifecycle.lock').open('a+b') as lock:
+        if os.name == 'nt':
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def pending(ledger_dir: Path, key: str, asset: str) -> bool:
+    """An outstanding forecast or trade still needs settlement, even on a stopped track."""
+    root = ledger_dir / key
+    for path in (root / 'issues' / asset).glob('*.json'):
+        if not (root / 'settlements' / asset / path.name).exists():
+            return True
+        if not (root / 'trades' / asset / path.name).exists() and 'trade' in verify_sealed(path):
+            return True
+    return False
+
+
 def as_of_payload(payload: dict, cutoff: str, decided_at: str | None = None) -> dict:
     """What a model may see for the anchor bar that opens at `cutoff` (a UTC bar-start string): receipt rows whose
     target is earlier, and close and OHLCV bars that opened earlier. `eval` and both forward runners hand a model this
@@ -408,6 +456,9 @@ def issue_sealed_forecast(
         return 'skipped_past_cutoff', None
 
     key = ledger_key(model_name, h)
+    status = track_status(ledger_dir, key)
+    if status != 'active':
+        return status, None
     out_dir = ledger_dir / key / 'issues' / asset.upper()
     out_dir.mkdir(parents=True, exist_ok=True)
     stamp = target_utc.strftime('%Y%m%dT%H')
@@ -460,9 +511,15 @@ def issue_sealed_forecast(
             raise ValueError('fee_bps must be a non-negative number')
         record.update(trade=trade, fee_bps_per_side=cost, hold_bars=h)
     record = seal(record)
-    # Write-once exclusive creation so a sealed forecast can never be silently replaced.
-    with open(path, 'x', encoding='utf-8') as fh:
-        fh.write(json.dumps(record, indent=2, sort_keys=True) + '\n')
+    with lifecycle_lock(ledger_dir):
+        status = track_status(ledger_dir, key)
+        if status != 'active':
+            return status, None
+        if now_utc is None and utc_now() >= seal_deadline:
+            return 'skipped_missed_deadline', None
+        # Write-once exclusive creation so a sealed forecast can never be silently replaced.
+        with open(path, 'x', encoding='utf-8') as fh:
+            fh.write(json.dumps(record, indent=2, sort_keys=True) + '\n')
     return 'sealed', path
 
 
@@ -605,8 +662,16 @@ def print_scorecard(ledger_dir: Path, model_name: str, assets: list[str], horizo
 
 def run_cycle(args, model_name: str, model_mod, assets: list[str], token: str) -> None:
     h = int(args.horizon)
+    key = ledger_key(model_name, h)
     print(f"\n[{utc_now().strftime('%Y-%m-%d %H:%M:%S UTC')}] Running {h}h forward-clock tick for {', '.join(assets)}")
     for sym in assets:
+        status = track_status(args.ledger_dir, key)
+        if status != 'active':
+            print(f'  {sym}: {key} is {status}; no new seals')
+            if pending(args.ledger_dir, key, sym):
+                rows = fetch_receipts(sym, token, base_url=args.api_url, horizon=h)
+                settle_ledger(args.ledger_dir, model_name, sym, rows, horizon=h)
+            continue
         band = getattr(args, 'band', None)
         receipts = fetch_receipts(sym, token, base_url=args.api_url, horizon=h, band=band)
         live = (fetch_live_band(sym, token, band, horizon=h, base_url=args.api_url) if band
@@ -651,7 +716,9 @@ def main(argv: list[str] | None = None) -> int:
 
     while True:
         run_cycle(args, model_name, model_mod, assets, token)
-        if not args.watch:
+        key = ledger_key(model_name, args.horizon)
+        if not args.watch or (track_status(args.ledger_dir, key) == 'deleted'
+                              and not any(pending(args.ledger_dir, key, sym) for sym in assets)):
             break
         print(f'\nSleeping {args.interval_minutes} min until next check (Ctrl+C to stop)...')
         time.sleep(max(60, args.interval_minutes * 60))

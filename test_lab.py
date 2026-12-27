@@ -19,6 +19,119 @@ import starter_forward_timer as timer
 
 
 class ModelLabTests(unittest.TestCase):
+    def lifecycle_workspace(self, root):
+        args = argparse.Namespace(runs_dir=root / 'runs', ledger_dir=root / 'clock', assets=['SIM'],
+                                  horizon=4, band='sim_tight', points=3, warmup_days=7, note='', fee_bps=None)
+        path = lab.HERE / 'lab_volatility.py'
+        model, digest = lab.model_file(path)
+        lab.attach_notes(args, path, model, digest)
+        p = lab.library_payload(lab.synthetic_payload(4), lab.DEMO_BAND)
+        end = datetime(2025, 2, 1, tzinfo=timezone.utc)
+        replay = lab.save_run(args, model, digest, [p], end, 'Synthetic replay')
+        key = f'{model.__name__}-{digest[:12]}@sim_tight'
+        a, t, price, _, lo, hi, *_ = p['rows'][-2]
+        live = dict(target_utc=timer.parse_utc(t), anchor=price, band_lo=lo, band_hi=hi, band=args.band)
+        issued = timer.parse_utc(a) + lab.HOUR
+        status, seal = timer.issue_sealed_forecast(args.ledger_dir, key, model, 'SIM', p, live, now_utc=issued, horizon=4)
+        self.assertEqual(status, 'sealed')
+        return args, model, digest, p, replay, key, seal, live, issued, end
+
+    def test_last_active_replay_pauses_only_its_track_and_existing_issues_can_settle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args, model, digest, p, first, key, seal, live, issued, end = self.lifecycle_workspace(Path(tmp))
+            second = lab.save_run(args, model, digest, [p], end, 'Synthetic replay')
+            original = seal.read_bytes()
+            history = (args.runs_dir / 'history.jsonl').read_bytes()
+            track = key + '_h4'
+            feed = lab.Feed(args.runs_dir, args.ledger_dir, False)
+            feed.refresh()
+            attempts = json.loads(feed.body)['attempts']
+            lab.manage(args, 'archive', run_id=first['id'], confirm=True)
+            self.assertEqual(timer.track_status(args.ledger_dir, track), 'active')
+            lab.manage(args, 'delete', run_id=second['id'], confirm=True)
+            feed.refresh(full=False)
+            state = json.loads(feed.body)
+            self.assertEqual([(r['id'], r['status']) for r in state['runs']], [(first['id'], 'archived')])
+            self.assertEqual(state['tracks'][track]['status'], 'archived')
+            for other in (key, key.split('@')[0] + '_h4', 'lab_volatility-aaaaaaaaaaaa@sim_tight_h4'):
+                self.assertEqual(timer.track_status(args.ledger_dir, other), 'active')
+            with patch.object(lab, 'receipts', return_value=p), patch('sys.stdout'), \
+                    patch.object(timer, 'fetch_live_band', side_effect=AssertionError('no new live lookup')), \
+                    patch.object(model, 'predict_live', side_effect=AssertionError('no inference')):
+                lab.forward_tick(args, model, key, digest, 'unused')
+                self.assertFalse(timer.pending(args.ledger_dir, track, 'SIM'))
+                self.assertEqual(timer.issue_sealed_forecast(args.ledger_dir, key, model, 'OTHER', p, live,
+                                                            now_utc=issued, horizon=4), ('archived', None))
+            lab.manage(args, 'restore', track=track, confirm=True)
+            self.assertEqual(timer.track_status(args.ledger_dir, track), 'active')
+            with self.assertRaisesRegex(ValueError, 'Deleted'):
+                lab.manage(args, 'restore', run_id=second['id'], confirm=True)
+            lab.manage(args, 'delete', run_id=first['id'], confirm=True)
+            feed.refresh(full=False)
+            state = json.loads(feed.body)
+            self.assertEqual((state['runs'], state['clocks'], state['tracks'], state['notes']), ([], [], {}, {}))
+            self.assertEqual(state['attempts'], attempts)
+            self.assertEqual(seal.read_bytes(), original)
+            self.assertEqual((args.runs_dir / 'history.jsonl').read_bytes(), history)
+            proof = lab.snapshot(args.runs_dir, args.ledger_dir, lab.inventory(args.runs_dir, args.ledger_dir))
+            self.assertEqual(proof['tracks'][track]['graded'], 1)
+            self.assertEqual(proof['tracks'][track]['status'], 'deleted')
+            with self.assertRaisesRegex(ValueError, 'deleted'):
+                lab.save_run(args, model, digest, [p], end, 'Synthetic replay')
+
+    def test_retiring_a_track_during_inference_blocks_the_in_flight_seal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args, model, _, p, _, key, _, live, issued, _ = self.lifecycle_workspace(Path(tmp))
+            def retire(*_):
+                lab.manage(args, 'delete', track=key + '_h4', confirm=True)
+                return {'lo': live['band_lo'], 'hi': live['band_hi']}
+            with patch.object(model, 'predict_live', side_effect=retire):
+                self.assertEqual(timer.issue_sealed_forecast(args.ledger_dir, key, model, 'OTHER', p, live,
+                                                            now_utc=issued, horizon=4), ('deleted', None))
+            self.assertEqual(len(list(args.ledger_dir.glob('*/issues/*/*.json'))), 1)
+            (args.ledger_dir / timer.LIFECYCLE).write_text('{}')
+            with self.assertRaisesRegex(ValueError, 'lifecycle'):
+                timer.issue_sealed_forecast(args.ledger_dir, key, model, 'OTHER', p, live, now_utc=issued, horizon=4)
+
+    def test_dashboard_changes_need_private_url_origin_confirmation_and_writable_mode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args, _, _, _, run, key, *_ = self.lifecycle_workspace(Path(tmp))
+            options = ['--runs-dir', str(args.runs_dir), '--ledger-dir', str(args.ledger_dir)]
+            for readonly in (True, False):
+                cmd = [sys.executable, str(lab.HERE / 'priceranger_lab.py'), 'serve', '--port', '0', *options]
+                with subprocess.Popen(cmd + (['--read-only'] if readonly else []), stdout=subprocess.PIPE, text=True) as server:
+                    try:
+                        base = server.stdout.readline().strip().split()[-1]
+                        origin = urljoin(base, '/').rstrip('/')
+                        def post(host=origin, confirm=True, destination=base, target=run['id']):
+                            req = Request(destination + 'manage', json.dumps({
+                                'run': target, 'action': 'archive', 'confirm': confirm}).encode(),
+                                {'Content-Type': 'application/json', 'X-Lab-Action': 'manage', 'Origin': host})
+                            with urlopen(req, timeout=5) as response:
+                                return json.load(response)
+                        with self.assertRaises(HTTPError):
+                            post(host='https://unrelated.example')
+                        with self.assertRaises(HTTPError):
+                            post(destination=origin + '/')
+                        with self.assertRaises(HTTPError):
+                            post(confirm=False)
+                        with self.assertRaises(HTTPError):
+                            post(target='../unknown')
+                        if readonly:
+                            with self.assertRaises(HTTPError):
+                                post()
+                        self.assertEqual(timer.track_status(args.ledger_dir, key + '_h4'), 'active')
+                        if not readonly:
+                            self.assertEqual(post()['track_status'], 'archived')
+                    finally:
+                        server.terminate()
+            command = ['manage', 'restore', '--track', key + '_h4', *options]
+            with patch('sys.stdout'), patch('sys.stderr'):
+                lab.main(command)
+                self.assertEqual(timer.track_status(args.ledger_dir, key + '_h4'), 'archived')
+                lab.main([*command, '--yes'])
+                self.assertEqual(timer.track_status(args.ledger_dir, key + '_h4'), 'active')
+
     def test_attempt_family_is_declared_or_inferred_without_rewriting_history(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
