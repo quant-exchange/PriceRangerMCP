@@ -16,6 +16,8 @@ How the clock works:
   5. If the model also returns a ``trade`` (long/short/flat, optional limit
      entry, take-profit and stop), seals it with the band and settles it after
      costs on the hourly bars that open after the seal (``ohlcv`` in the receipts).
+  6. With ``--timestamp``, asks an outside authority to sign the time each forecast was sealed, so others need not
+     trust your clock (see ``seal_timestamps.py``). It sends only a hash.
 
 Usage:
     export PRICERANGER_TOKEN="pr_..."
@@ -750,11 +752,15 @@ def main(argv: list[str] | None = None) -> int:
                         'for crypto, 2 otherwise); sealed with each trade')
     parser.add_argument('--band', type=band_id, help='Grade against a band from /api/band-library instead of the '
                         'published baseline, e.g. pulse_qr; its forward track is kept apart as MODEL@BAND')
+    parser.add_argument('--timestamp', action='store_true', help='Have an outside authority sign the time of each new '
+                        'seal (sends only a hash; needs seal_timestamps.py beside this file)')
     parser.add_argument('--token', help='Personal PriceRanger token (prefer PRICERANGER_TOKEN env var)')
     parser.add_argument('--api-url', default=API_URL)
     parser.add_argument('--mcp-url', default=MCP_URL)
     args = parser.parse_args(argv)
 
+    if args.timestamp:
+        import seal_timestamps
     token = resolve_token(args.token)
     model_name, model_mod = load_model_module(args.model)
     if args.band:
@@ -765,7 +771,13 @@ def main(argv: list[str] | None = None) -> int:
     try:
         while True:
             heartbeat(args.ledger_dir, key, args.watch, interval)
-            seen = run_cycle(args, model_name, model_mod, assets, token)
+            try:
+                seen = run_cycle(args, model_name, model_mod, assets, token)
+            finally:
+                # Also after a cycle that failed part way: the seals it did write are still open.
+                line = seal_timestamps.describe(seal_timestamps.stamp(args.ledger_dir, key)) if args.timestamp else None
+                if line:
+                    print(f'  {line}')
             heartbeat(args.ledger_dir, key, args.watch, interval, seen)
             if not args.watch or (track_status(args.ledger_dir, key) == 'deleted'
                                   and not any(pending(args.ledger_dir, key, sym) for sym in assets)):
