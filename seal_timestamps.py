@@ -18,17 +18,25 @@ Anyone can check one with standard tools, from the track's folder and without th
   sha256sum --check --ignore-missing timestamps/NAME.txt
 
 A seal counts as proven only if the signed time is before its bar closed. Each list names the one before it, with
-its hash, and how many seals the track holds, so an earlier list cannot be dropped without breaking the chain. What
-this cannot show: forecasts kept in a separate ledger that nobody was told about.
+its hash, and how many seals the track holds, so an earlier list cannot be dropped without breaking the chain.
 
-  python3 seal_timestamps.py forward_ledger/my_model-abc123          # check every seal in a track
+The folder alone cannot show that the NEWEST list was dropped, or that other tracks exist. `stamp(public=True)` closes
+that: it also posts the hash of each list to Sigstore's public log (Rekor), signed with one key per ledger.
+Nobody, including you, can remove an entry, and anyone can look up everything a key ever posted. Announce your key
+before you start: forecasts posted under another key, or never posted, are then not part of your record.
 
-Standard library only. Signatures are checked with the `openssl` command when it is installed.
+  <ledger>/.public-record-key.pem                    the private key, made on first use: keep it, never share it
+  <ledger>/<track>/timestamps/20261228T230512Z.log.json   the log's signed receipt
+
+  python3 seal_timestamps.py forward_ledger/my_model-abc123          # check every seal in a track, and the log
+
+Standard library only. Signatures need the `openssl` command.
 """
 from __future__ import annotations
 
 import argparse
 import atexit
+import base64
 import functools
 import hashlib
 import json
@@ -58,6 +66,19 @@ ENTRY = re.compile(r'([0-9a-f]{64})  (issues/[A-Z0-9.\-]+/\d{8}T\d{2}\.json)')
 HOUR = timedelta(hours=1)
 SHA256_OID = bytes.fromhex('0609608648016503040201')
 MAX_REPLY = 64 * 1024
+
+LOG = 'https://rekor.sigstore.dev'
+# The log signs a receipt for each entry with this key, published at {LOG}/api/v1/log/publicKey.
+LOG_KEY = """-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE2G2Y+2tabdTV5BcGiBIx0a9fAFwr
+kBbmLSGtks4L3qX6yYY0zufBnhC8Ur/iy55GhWP/9A/bY2LhC30M9+RYtw==
+-----END PUBLIC KEY-----
+"""
+PRIVATE_KEY = '.public-record-key.pem'
+RECEIPT = '.log.json'
+KEY_LINE = '# public_record_key: '
+MAX_LOG_REPLY = 64 * 1024 * 1024
+MAX_LOOKUPS = 500
 
 
 def sha256(data: bytes) -> str:
@@ -173,14 +194,22 @@ def _post(url: str, body: bytes) -> bytes:
 
 
 def stamp(ledger_dir: Path, track: str, attempts: int | None = None, now: datetime | None = None,
-          authorities=AUTHORITIES, post=_post) -> dict:
-    """Timestamp the track's seals whose bar is still open and that no earlier batch lists.
+          authorities=AUTHORITIES, post=_post, public: bool = False, ask=None) -> dict:
+    """Timestamp the track's seals whose bar is still open and that no earlier batch lists. With `public`, also post
+    the hash of each signed list to the public log, for good.
 
     Never raises: a forecast is sealed whether or not an authority answers. A seal missed here is tried again next
     cycle while its bar is open, and after that stays without an independent timestamp for good.
     """
     now = now or datetime.now(timezone.utc)
-    root, batch = Path(ledger_dir) / track, None
+    result = _sign_batch(Path(ledger_dir), track, attempts, now, authorities, post, public)
+    if public:
+        result['public'] = publish(ledger_dir, track, now, ask or _ask)
+    return result
+
+
+def _sign_batch(ledger_dir: Path, track: str, attempts, now: datetime, authorities, post, public: bool) -> dict:
+    root, batch, key = ledger_dir / track, None, None
     try:
         done = _batches(root)
         recent = (now - timedelta(days=1)).strftime(BATCH_NAME)
@@ -194,7 +223,12 @@ def stamp(ledger_dir: Path, track: str, attempts: int | None = None, now: dateti
         folder = root / FOLDER
         folder.mkdir(parents=True, exist_ok=True, mode=0o700)
         previous = f'{done[-1].name} {sha256(done[-1].read_bytes())}' if done else 'none'
-        tracks = sum(1 for p in Path(ledger_dir).iterdir() if (p / 'issues').is_dir())
+        tracks = sum(1 for p in ledger_dir.iterdir() if (p / 'issues').is_dir())
+        if public:
+            try:
+                key = public_key(ledger_dir)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                pass                                                        # `publish` reports why
         data = ('\n'.join([
             '# Sealed forecasts, independently timestamped. To check, from the folder above this one:',
             f'#   openssl ts -verify -data {FOLDER}/{name}.txt -in {FOLDER}/{name}.tsr -CAfile /etc/ssl/certs/ca-certificates.crt',
@@ -205,6 +239,7 @@ def stamp(ledger_dir: Path, track: str, attempts: int | None = None, now: dateti
             f'# seals_in_track: {len(seals)}',
             f'# tracks_in_ledger: {tracks}',
             *([f'# attempts: {int(attempts)}'] if attempts is not None else []),
+            *([KEY_LINE + _one_line(key)] if key else []),
             *(f'{digest}  {seal}' for seal, digest in fresh.items())]) + '\n').encode()
         batch, reply = folder / f'{name}.txt', folder / f'{name}.tsr'
         partial = folder / f'{name}.partial'
@@ -234,11 +269,192 @@ def stamp(ledger_dir: Path, track: str, attempts: int | None = None, now: dateti
 
 def describe(result: dict) -> str | None:
     """One line for a runner's log, or None when there was nothing to stamp."""
+    out, public = [], result.get('public') or {}
     if result.get('stamped'):
-        return f"timestamped {result['stamped']} seal(s): {result['authority']} signed {result['at']} ({result['batch']})"
-    if result.get('problems'):
-        return 'not independently timestamped yet: ' + '; '.join(result['problems'])
-    return None
+        out.append(f"timestamped {result['stamped']} seal(s): {result['authority']} signed {result['at']} ({result['batch']})")
+    elif result.get('problems'):
+        out.append('not independently timestamped yet: ' + '; '.join(result['problems']))
+    if public.get('posted'):
+        out.append(f"public log entry {public['log_index']}")
+    if public.get('problem'):
+        out.append(f"not in the public log yet: {public['problem']}")
+    return '; '.join(out) or None
+
+
+# ---- the public record: Sigstore's Rekor log ---------------------------------------------------------------
+
+def _openssl(*args) -> bytes:
+    tool = shutil.which('openssl')
+    if not tool:
+        raise ValueError('the public log needs openssl installed')
+    done = subprocess.run([tool, *map(str, args)], capture_output=True, timeout=30)
+    if done.returncode:
+        raise ValueError(f'openssl {args[0]} failed')
+    return done.stdout
+
+
+def _one_line(pem: str) -> str:
+    return ''.join(line for line in pem.splitlines() if not line.startswith('-----'))
+
+
+def _pem(line: str) -> str:
+    rows = [line[i:i + 64] for i in range(0, len(line), 64)]
+    return '\n'.join(['-----BEGIN PUBLIC KEY-----', *rows, '-----END PUBLIC KEY-----', ''])
+
+
+def public_key(ledger_dir: Path) -> str:
+    """The ledger's public key. Its private half is made on first use; every track in the ledger shares it."""
+    path = Path(ledger_dir) / PRIVATE_KEY
+    if not path.is_file():
+        new = path.with_name(f'{PRIVATE_KEY}.{secrets.token_hex(4)}')
+        os.close(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        try:
+            _openssl('genpkey', '-algorithm', 'EC', '-pkeyopt', 'ec_paramgen_curve:P-256', '-out', new)
+            os.link(new, path)                                      # never replaces a key another clock just made
+        except FileExistsError:
+            pass
+        finally:
+            new.unlink()
+    return _openssl('pkey', '-in', path, '-pubout').decode()
+
+
+def _ask(path: str, body: dict):
+    req = urllib.request.Request(LOG + path, data=json.dumps(body).encode(), headers={
+        'Content-Type': 'application/json', 'Accept': 'application/json', 'User-Agent': 'priceranger-seal-timestamps/1'})
+    with urllib.request.urlopen(req, timeout=30) as response:
+        return json.loads(response.read(MAX_LOG_REPLY))
+
+
+def read_receipt(receipt: dict) -> dict:
+    """What the log says it holds. This only reads it; `receipt_signature` checks the log signed it."""
+    try:
+        entry, = receipt.values()
+        raw = base64.b64decode(entry['body'])
+        body = json.loads(raw)
+        spec = body['spec']
+        if body['kind'] != 'hashedrekord' or spec['data']['hash']['algorithm'] != 'sha256':
+            raise ValueError('not a log receipt (another kind of entry)')
+        # The log names an entry by the hash of its contents. Worked out here, so a forged name cannot hide another entry.
+        return {'id': sha256(b'\0' + raw), 'digest': spec['data']['hash']['value'], 'log_index': int(entry['logIndex']),
+                'key': _one_line(base64.b64decode(spec['signature']['publicKey']['content']).decode()),
+                'at': datetime.fromtimestamp(entry['integratedTime'], timezone.utc)}
+    except (AttributeError, KeyError, TypeError, OverflowError) as err:
+        raise ValueError(f'not a log receipt ({type(err).__name__})') from None
+
+
+def receipt_signature(receipt: dict) -> bool:
+    try:
+        entry, = receipt.values()
+        signed = json.dumps({k: entry[k] for k in ('body', 'integratedTime', 'logID', 'logIndex')},
+                            sort_keys=True, separators=(',', ':')).encode()
+        promise = base64.b64decode(entry['verification']['signedEntryTimestamp'])
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return False
+    with tempfile.TemporaryDirectory() as box:
+        names = [Path(box) / name for name in ('key', 'signature', 'entry')]
+        for path, data in zip(names, (LOG_KEY.encode(), promise, signed)):
+            path.write_bytes(data)
+        try:
+            return b'Verified OK' in _openssl('dgst', '-sha256', '-verify', names[0], '-signature', names[1], names[2])
+        except ValueError:
+            if not shutil.which('openssl'):
+                raise
+            return False
+
+
+def publish(ledger_dir: Path, track: str, now: datetime | None = None, ask=_ask) -> dict:
+    """Post the past day's signed lists that are not in the public log yet. Never raises. A list posted after its bars
+    closed no longer counts as public in time, but the record stays complete."""
+    now, done = now or datetime.now(timezone.utc), {'posted': 0}
+    try:
+        recent = (now - timedelta(days=1)).strftime(BATCH_NAME)
+        waiting = [p for p in _batches(Path(ledger_dir) / track)
+                   if p.name >= recent and not p.with_suffix(RECEIPT).is_file()]
+        for path in waiting:
+            key, digest = public_key(ledger_dir), sha256(path.read_bytes())
+            sig = _openssl('dgst', '-sha256', '-sign', Path(ledger_dir) / PRIVATE_KEY, path)
+            receipt = ask('/api/v1/log/entries', {'apiVersion': '0.0.1', 'kind': 'hashedrekord', 'spec': {
+                'data': {'hash': {'algorithm': 'sha256', 'value': digest}},
+                'signature': {'content': base64.b64encode(sig).decode(),
+                              'publicKey': {'content': base64.b64encode(key.encode()).decode()}}}})
+            got = read_receipt(receipt)
+            if (got['digest'], got['key']) != (digest, _one_line(key)):
+                raise ValueError('the receipt is for another entry')
+            if not receipt_signature(receipt):
+                raise ValueError("the log's signature did not verify")
+            partial = path.with_suffix('.partial')
+            partial.write_text(json.dumps(receipt), encoding='utf-8')
+            os.replace(partial, path.with_suffix(RECEIPT))
+            done |= {'posted': done['posted'] + 1, 'log_index': got['log_index'], 'at': got['at'].isoformat()}
+    except Exception as err:  # noqa: BLE001 -- a forecast stays sealed whether or not the log answers
+        done['problem'] = f'{type(err).__name__}: {err}'
+    return done
+
+
+def receipts(track: Path) -> dict:
+    """{list name: its log receipt, read} for the track. Unreadable ones are left out."""
+    out = {}
+    for path in sorted((track / FOLDER).glob(f'*{RECEIPT}')):
+        try:
+            out[path.name[:-len(RECEIPT)]] = read_receipt(json.loads(path.read_bytes()))
+        except (OSError, ValueError):
+            continue
+    return out
+
+
+def recorded(ledger_dir: Path, track: str) -> set:
+    """The proven seals whose list was also in the public log before their bar closed."""
+    root, out = Path(ledger_dir) / track, set()
+    held = receipts(root)
+    for path in _batches(root):
+        try:
+            entries, _, digest, at = read_batch(str(path), path.stat().st_mtime_ns)
+        except (OSError, ValueError):
+            continue
+        receipt = held.get(path.stem)
+        if receipt and receipt['digest'] == digest:
+            out |= {name for name in entries if max(at, receipt['at']) < _closes(Path(name).name)}
+    return out
+
+
+def public_report(ledger_dir: Path, track: str, ask=_ask) -> dict | None:
+    """Compare the folder with everything ever posted under its key. None if the track never used the public log."""
+    ledger, problems, keys, known = Path(ledger_dir), [], set(), {}
+    for path in _batches(ledger / track):
+        keys |= {line[len(KEY_LINE):] for line in path.read_text(encoding='utf-8').splitlines() if line.startswith(KEY_LINE)}
+    mine = receipts(ledger / track)
+    keys |= {receipt['key'] for receipt in mine.values()}
+    if not keys:
+        return None
+    if len(keys) > 1:
+        problems.append(f'{len(keys)} different keys were used: ask why it changed')
+    here = {sha256(path.read_bytes()) for folder in ledger.glob(f'*/{FOLDER}') for path in _batches(folder.parent)}
+    for name, receipt in mine.items():
+        if not receipt_signature(json.loads((ledger / track / FOLDER / f'{name}{RECEIPT}').read_bytes())):
+            problems.append(f"{name}{RECEIPT}: the log's signature does not verify")
+    for folder in ledger.glob(f'*/{FOLDER}'):
+        known |= {receipt['id']: receipt for receipt in receipts(folder.parent).values()}
+    absent = [r for r in known.values() if r['digest'] not in here]
+    out = {'keys': sorted(keys), 'lists_posted': len(mine), 'public_before_close': len(recorded(ledger, track)),
+           'log_searched': False}
+    try:
+        found = {uid for key in sorted(keys) for uid in ask('/api/v1/index/retrieve', {'publicKey': {
+            'format': 'x509', 'content': base64.b64encode(_pem(key).encode()).decode()}})}
+        unknown = sorted(uid for uid in found if uid[-64:] not in known)
+        for i in range(0, min(len(unknown), MAX_LOOKUPS), 10):
+            for receipt in ask('/api/v1/log/entries/retrieve', {'entryUUIDs': unknown[i:i + 10]}):
+                absent += [got for got in [read_receipt(receipt)] if got['digest'] not in here]
+        out |= {'log_searched': True, 'entries_under_key': len(found)}
+        if len(unknown) > MAX_LOOKUPS:
+            problems.append(f'{len(unknown) - MAX_LOOKUPS} more entries under this key were not looked up')
+    except (OSError, ValueError) as err:
+        problems.append(f'could not search the public log: {err}')
+    if absent:
+        absent.sort(key=lambda got: got['at'])
+        problems.append(f'{len(absent)} list(s) posted under this key are not in this folder: ask for them')
+        out['not_in_this_folder'] = [{'sha256': got['digest'], 'logged_at': got['at'].isoformat(),
+                                      'log_index': got['log_index']} for got in absent[-20:]]
+    return out | {'problems': problems}
 
 
 @functools.lru_cache(maxsize=20000)
@@ -307,8 +523,11 @@ def main(argv=None) -> int:
     if not (track / 'issues').is_dir():
         cli.error(f'{track} is not a track folder: it has no issues/')
     result = report(track.parent, track.name, signatures=True)
+    public = public_report(track.parent, track.name)
+    if public:
+        result['public_record'] = public
     print(json.dumps(result, indent=2))
-    return 1 if result['problems'] else 0
+    return 1 if result['problems'] or (public and public['problems']) else 0
 
 
 if __name__ == '__main__':
