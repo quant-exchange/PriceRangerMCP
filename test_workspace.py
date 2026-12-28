@@ -250,16 +250,17 @@ class DemoWorkspaceTests(unittest.TestCase):
             root = Path(tmp)
             models = root / 'models'
             models.mkdir()
-            (models / 'lab_quantile.py').write_text('# mine')
+            # A replay is matched to its exact file, whatever the file is called now.
+            (models / 'renamed.py').write_bytes((lab.HERE / 'lab_quantile.py').read_bytes())
+            (models / 'lab_volatility.py').write_text('# edited since')
             (models / '.env').write_text('PRICERANGER_TOKEN=secret')
             (models / 'notes.txt').write_text('skip')
             timer.heartbeat(self.args.ledger_dir, 'x', True, 15)
             self.addCleanup((self.args.ledger_dir / timer.HEARTBEATS / 'x.json').unlink)
-            made = json.loads(self.run_cli('backup', '--to', str(root / 'out'), '--models', str(models)))
+            made = json.loads(self.run_cli('backup', '--to', str(root / 'out'), '--models', str(models), str(self.args.runs_dir / 'notes')))
             path = Path(made['path'])
             self.assertEqual(path.stat().st_mode & 0o077, 0)
-            self.assertIn('lab_volatility', made['models_not_found'])
-            self.assertNotIn('lab_quantile', made['models_not_found'])
+            self.assertEqual([m.rsplit('-', 1)[0] for m in made['models_not_found']], ['lab_trend_trade', 'lab_volatility'])
             names = zipfile.ZipFile(path).namelist()
             self.assertFalse([n for n in names if '.env' in n or 'heartbeat' in n or n.endswith(('.lock', '.txt'))])
             self.assertEqual(ws.last_backup(self.args.runs_dir)['path'], str(path))
@@ -270,7 +271,7 @@ class DemoWorkspaceTests(unittest.TestCase):
                 self.assertEqual((root / 'back' / kind).read_bytes(), source.read_bytes())
             with self.assertRaisesRegex(ValueError, 'not empty'):
                 ws.restore(path, root / 'back')
-            for name, contents, message in (('models/lab_quantile.py', b'# theirs', 'checksum'), ('../escape.py', b'x', 'Unsafe')):
+            for name, contents, message in (('models/1-models/renamed.py', b'# theirs', 'checksum'), ('../escape.py', b'x', 'Unsafe')):
                 broken = root / 'broken.zip'
                 with zipfile.ZipFile(path) as old, zipfile.ZipFile(broken, 'w') as new:
                     manifest = json.loads(old.read(ws.MANIFEST))
