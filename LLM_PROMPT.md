@@ -83,6 +83,7 @@ Two contract details catch most first models:
    cutoff means **no new seal**. Repeat later to settle, even if the market is closed, or add
    `--watch --interval-minutes 15` to keep running locally. Stop with Ctrl+C. A checksum is a
    local integrity check, **not an independent timestamp or a hosted submission**.
+   `forward --timestamp` adds an independent one; it is the user's choice, because it contacts an outside authority.
    To settle a previous revision without executing the model or issuing more forecasts, run
    `python priceranger_lab.py settle --track MODEL_ID --assets BTC,ETH --horizon 4`. Use the model
    ID printed by `forward`, without the `_h4` directory suffix. `python priceranger_lab.py proof`

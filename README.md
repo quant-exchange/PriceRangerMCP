@@ -368,6 +368,36 @@ Once a model clears historical replay, put it on the **Local SHA-256 Forward Clo
   with the number of attempts in your workspace (every `eval` run counts) and is higher for short tests, so trying 40 models
   until one passes is not mistaken for an edge. `python priceranger_lab.py proof` prints it.
 
+#### Independent timestamps
+
+A checksum shows a forecast was not edited later. It cannot show **when** it was made, because the issue time comes
+from your own clock. Add `--timestamp` and an outside authority signs that time:
+
+```bash
+python priceranger_lab.py forward --model my_model.py --assets BTC,ETH --horizon 1 --watch --timestamp
+```
+
+- After each check, the Lab lists the hashes of the new seals in one small text file and asks a public timestamp
+  authority (DigiCert, then Sectigo, then GlobalSign) to sign the time. **Only a hash of that list is sent**: never
+  a forecast, a model or your token. It is off unless you ask for it, and the demo stays offline.
+- It counts only when the signed time is **before the bar closed**. If no authority answers, the forecast is still
+  sealed and is tried again while its bar is open. After that it stays without one: a timestamp cannot be added later.
+- Each list names the one before it and counts your seals and attempts, so an earlier list cannot be dropped quietly.
+
+Anyone you give the track folder to can check it with standard tools, without the Lab and without trusting you:
+
+```bash
+cd forward_ledger/my_model-<hash>
+openssl ts -verify -data timestamps/NAME.txt -in timestamps/NAME.tsr -CAfile /etc/ssl/certs/ca-certificates.crt
+openssl ts -reply -in timestamps/NAME.tsr -text | grep "Time stamp"
+sha256sum --check --ignore-missing timestamps/NAME.txt
+```
+
+On a Mac, use `-CAfile /etc/ssl/cert.pem` and `shasum -a 256 --check --ignore-missing`. Or let
+`python seal_timestamps.py forward_ledger/my_model-<hash>` check every seal, signature and link at once (it needs
+`openssl` installed). What this cannot show: forecasts kept in another folder that nobody was told about, or whether
+a forecast was any good.
+
 ---
 
 ### Step 4: Prove a Strategy Forward, After Costs
@@ -950,6 +980,7 @@ virtual environment: installing the updated requirements does not remove older p
 | `lab_workspace.py` | The solo workflow: today, AI brief, test status, finish lines, comparison, review prompt and backups | None |
 | `lab_alpaca.py` & `lab_fees.py` | Read-only Alpaca sync (GET requests only): finished orders, partial fills and posted fees, linked to seals by `client_order_id` | Your Alpaca keys, never stored |
 | `starter_forward_timer.py` | SHA-256 write-once forward clock (bands and trades) used by Model Lab and standalone runs | Token for live seals |
+| `seal_timestamps.py` | Independent timestamps for seals (`--timestamp`), and the checker for them | None |
 | `Dockerfile`, `docker-compose.yml` & `docker-entrypoint.sh` | One image with the Lab, the starter models and the research stack (see "Run the Lab in Docker") | Token at run time for live data |
 | `requirements-lab.txt` | The research stack the image ships (NumPy, pandas, SciPy, scikit-learn, XGBoost, Qiskit, statsmodels, arch, JupyterLab) | None |
 | `LLM_PROMPT.md` | Copy-paste prompt, leakage rules, and file contract for any coding LLM | None |
@@ -959,7 +990,7 @@ virtual environment: installing the updated requirements does not remove older p
 | `priceranger_mcp_quickstart.py` | One-call MCP research brief for bots & scripts | Token · No LLM |
 | `priceranger_mcp_tool_eval.py` | Deterministic 13-tool MCP contract sweep | Token · No LLM |
 | `priceranger_mcp_eval.py` | Autonomous LangGraph LLM grader over MCP | Token · OpenAI/Anthropic key |
-| `test_lab.py`, `test_execution.py`, `test_examples.py`, `test_starter_kit.py` & `test_band_check.py` | Offline synthetic regression test suites | None |
+| `test_lab.py`, `test_execution.py`, `test_examples.py`, `test_starter_kit.py`, `test_timestamps.py` & `test_band_check.py` | Offline synthetic regression test suites | None |
 | `.github/workflows/` | CI: tests with coverage, CodeQL, `pip-audit` and the OpenSSF Scorecard (see "Security and Supply Chain") | None |
 | `SECURITY.md` | How to report a vulnerability privately, and what is checked on every commit | None |
 
@@ -998,7 +1029,8 @@ set -a && source .env && set +a
 - One strategy clearing its bar is a candidate, not a guarantee. Count every attempt, and keep it
   running: edges decay.
 - Keep development replays, sealed holdouts, and live forward seals strictly separate.
-- Local SHA-256 checksums verify local file integrity; they are not third-party attestations.
+- Local SHA-256 checksums verify local file integrity; they are not third-party attestations. For those, seal with
+  `--timestamp` ([Independent timestamps](#independent-timestamps)).
 - Your models, code, and broker integrations stay on your machine and remain your property.
 
 ## Tests
@@ -1008,7 +1040,7 @@ python -m unittest discover -s . -p 'test_*.py' -v
 ```
 
 All tests run offline on synthetic fixtures: covering causal replay cutoffs, paired EWMA scoring,
-local SHA-256 tamper detection, Model Lab UI serving, execution reports (schema, hash chain, reconciliation
+local SHA-256 tamper detection, independent timestamps, Model Lab UI serving, execution reports (schema, hash chain, reconciliation
 and the read-only Alpaca sync), and all 13 MCP contract checks.
 
 The Tests workflow runs the same suite on Python 3.10, 3.12 and 3.13 for every push and pull request,
