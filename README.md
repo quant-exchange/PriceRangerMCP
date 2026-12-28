@@ -395,8 +395,35 @@ sha256sum --check --ignore-missing timestamps/NAME.txt
 
 On a Mac, use `-CAfile /etc/ssl/cert.pem` and `shasum -a 256 --check --ignore-missing`. Or let
 `python seal_timestamps.py forward_ledger/my_model-<hash>` check every seal, signature and link at once (it needs
-`openssl` installed). What this cannot show: forecasts kept in another folder that nobody was told about, or whether
-a forecast was any good.
+`openssl` installed).
+
+#### A public record nobody can edit
+
+A folder alone cannot show that its **newest** list was deleted, or that you ran other tracks and kept quiet about
+them. `--public-record` does everything `--timestamp` does, and also posts each list's hash to
+[Sigstore's public log](https://docs.sigstore.dev/logging/overview/), which is built so that entries cannot be removed:
+
+```bash
+python priceranger_lab.py forward --model my_model.py --assets BTC,ETH --horizon 1 --watch --public-record
+```
+
+- Every track in the ledger posts under one key, `forward_ledger/.public-record-key.pem`, made on first use. **Keep it
+  and never share it.** The public half is written inside each signed list.
+- Anyone can search the log for everything your key ever posted. `python seal_timestamps.py forward_ledger/my_model-<hash>`
+  does that search and names each list that is missing from your folder, from any track.
+- **Entries are permanent and public.** They hold a hash, your public key and the time: never a forecast, a price, a model or
+  your token. But anyone can see how often a key posts, and you cannot take an entry back.
+- **Announce your public key before you start.** Then a forecast that was never posted, or was posted under some other
+  key, is not part of your record, and you cannot swap in a better set later.
+
+What no log can show: forecasts that were never posted at all, or whether a forecast was any good.
+
+PriceRanger's own clocks post every track under this key, announced 2026-12-28 before its first entry.
+`https://priceranger.ai/api/public-record` accounts for each list by day, with no login:
+
+```text
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAExRsh7iHmOM7cRvrFuqGLPB9v0FDMfVBcUppXyKDojaq0kGWAWeWrMIJFm1Ad9MugeJxmWGKfGsMAv3UZ9WOqpQ==
+```
 
 ---
 
@@ -980,7 +1007,7 @@ virtual environment: installing the updated requirements does not remove older p
 | `lab_workspace.py` | The solo workflow: today, AI brief, test status, finish lines, comparison, review prompt and backups | None |
 | `lab_alpaca.py` & `lab_fees.py` | Read-only Alpaca sync (GET requests only): finished orders, partial fills and posted fees, linked to seals by `client_order_id` | Your Alpaca keys, never stored |
 | `starter_forward_timer.py` | SHA-256 write-once forward clock (bands and trades) used by Model Lab and standalone runs | Token for live seals |
-| `seal_timestamps.py` | Independent timestamps for seals (`--timestamp`), and the checker for them | None |
+| `seal_timestamps.py` | Independent timestamps and the public record for seals (`--timestamp`, `--public-record`), and the checker for them | None |
 | `Dockerfile`, `docker-compose.yml` & `docker-entrypoint.sh` | One image with the Lab, the starter models and the research stack (see "Run the Lab in Docker") | Token at run time for live data |
 | `requirements-lab.txt` | The research stack the image ships (NumPy, pandas, SciPy, scikit-learn, XGBoost, Qiskit, statsmodels, arch, JupyterLab) | None |
 | `LLM_PROMPT.md` | Copy-paste prompt, leakage rules, and file contract for any coding LLM | None |
@@ -1030,7 +1057,7 @@ set -a && source .env && set +a
   running: edges decay.
 - Keep development replays, sealed holdouts, and live forward seals strictly separate.
 - Local SHA-256 checksums verify local file integrity; they are not third-party attestations. For those, seal with
-  `--timestamp` ([Independent timestamps](#independent-timestamps)).
+  `--timestamp` or `--public-record` ([Independent timestamps](#independent-timestamps)).
 - Your models, code, and broker integrations stay on your machine and remain your property.
 
 ## Tests

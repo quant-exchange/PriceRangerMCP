@@ -819,7 +819,7 @@ function renderClock(asset,h){
   proof.append(make('p',t.t==null?`${t.days} settled day${t.days===1?'':'s'} so far. The day-level test needs at least 3.`
    :`Better than the ${bandOf(t)} on ${t.days_better} of ${t.days} UTC days${t.days_tied?` (tied on ${t.days_tied})`:''} · mean ${skill(t.mean_daily_pct)} a day · day-level t = ${t.t.toFixed(2)}. ${VERDICT[t.verdict]||''}`,'muted'));
   if(t.strategy)proof.append(strategyProof(t.strategy,'Strategy, sealed forward'));
-  if(t.timestamped)proof.append(make('small',`${t.timestamped} forecast${t.timestamped===1?'':'s'} in this track independently timestamped before the close.`));
+  if(t.timestamped)proof.append(make('small',`${t.timestamped} forecast${t.timestamped===1?'':'s'} in this track independently timestamped before the close${t.public?`, ${t.public} of them also in the public log by then`:''}.`));
   proof.append(make('small',`Each day counts once, so a burst of hours cannot pass for many wins. ${att.count} attempt${att.count===1?'':'s'} in this workspace (every eval run, plus forward tracks of models never evaluated), so a track needs t ≥ ${att.bar_t.toFixed(2)} at 10 days, or ${att.bar_t_28.toFixed(2)} at 28: a 5% chance of luck split across the attempts. Looking every day still helps luck, so a finish line set first is stronger.`));
   left.append(proof)}
  const hash=make('details');hash.append(make('summary','Local SHA-256 checksum'),make('code',issue.hash,'digest'),make('small',issue.timestamped?`Independently timestamped ${issue.timestamped}, before this bar closed. Anyone can check it: see "Independent timestamps" in the README.`:'Verified locally, not an independent timestamp. Start forward with --timestamp to add one.'));

@@ -685,7 +685,7 @@ def forward(args):
                 seen = forward_tick(args, model, key, digest, token)
             finally:
                 # Also after a tick that failed part way: the seals it did write are still open.
-                if getattr(args, 'timestamp', False):
+                if getattr(args, 'timestamp', False) or getattr(args, 'public_record', False):
                     timestamp(args, namespace)
             timer.heartbeat(*alive, seen)
             ingest_reports(args)
@@ -705,7 +705,8 @@ def timestamp(args, namespace):
             attempts = sum(1 for _ in stream)
     except OSError:
         attempts = 0
-    line = seal_timestamps.describe(seal_timestamps.stamp(args.ledger_dir, namespace, attempts=attempts))
+    line = seal_timestamps.describe(seal_timestamps.stamp(
+        args.ledger_dir, namespace, attempts=attempts, public=getattr(args, 'public_record', False)))
     if line:
         print(f'[timestamp] {line}', file=sys.stderr, flush=True)
 
@@ -802,7 +803,8 @@ def inventory(runs, ledger, executions=None):
     paths.extend(sorted((ledger / workspace.GOALS).glob('*.json')))
     for kind in ('issues', 'settlements', 'trades'):
         paths.extend(sorted(ledger.glob(f'*/{kind}/*/*.json')))
-    paths.extend(sorted(ledger.glob(f'*/{seal_timestamps.FOLDER}/*.tsr')))
+    for kind in ('.tsr', seal_timestamps.RECEIPT):
+        paths.extend(sorted(ledger.glob(f'*/{seal_timestamps.FOLDER}/*{kind}')))
     if executions:
         for name in ('ledger.jsonl', 'inbox.jsonl', 'rejected.jsonl', '.inbox.offset', lab_fees.FILE,
                      'opportunities.jsonl'):
@@ -832,7 +834,7 @@ def snapshot(runs, ledger, files, demo=False, executions=None):
     issues, settled, traded, stamped = {}, {}, {}, {}
     lifecycle = timer.lifecycle(ledger)
     for path, stamp, size in files:
-        if path == ledger / timer.LIFECYCLE or path.suffix == '.tsr':
+        if path == ledger / timer.LIFECYCLE or path.parent.name == seal_timestamps.FOLDER:
             continue
         try:
             if path.parent == ledger / workspace.GOALS:
@@ -974,6 +976,7 @@ def snapshot(runs, ledger, files, demo=False, executions=None):
             'edge': workspace.edge('forecast', proof, coverage, goal, demo), **track['against']}
         if stamped.get(namespace):
             state['tracks'][namespace]['timestamped'] = len(stamped[namespace])
+            state['tracks'][namespace]['public'] = len(seal_timestamps.recorded(ledger, namespace))
         if track['orders']:
             strategy = trade_summary(track['trades'], pending=track['unsettled'])
             ended = trade_summary([t for t in track['trades'] if t['filled'] and t['entry_bar_utc'][:10] < today])
@@ -1530,6 +1533,8 @@ def main(argv=None):
             p.add_argument('--interval-minutes', type=int, default=15)
             p.add_argument('--timestamp', action='store_true', help='Have an outside authority sign the time of each '
                            'new seal, so others need not trust your clock. Sends only a hash (see seal_timestamps.py)')
+            p.add_argument('--public-record', action='store_true', help='--timestamp, and also post each hash to a public '
+                           'log (Sigstore) under one key for this ledger. Entries are permanent: nobody can remove one')
         if name == 'note':
             p.add_argument('message', help='Add a non-sensitive editor/agent milestone to the activity feed')
         if name == 'settle':

@@ -754,11 +754,14 @@ def main(argv: list[str] | None = None) -> int:
                         'published baseline, e.g. pulse_qr; its forward track is kept apart as MODEL@BAND')
     parser.add_argument('--timestamp', action='store_true', help='Have an outside authority sign the time of each new '
                         'seal (sends only a hash; needs seal_timestamps.py beside this file)')
+    parser.add_argument('--public-record', action='store_true', help='--timestamp, and also post each hash to a public '
+                        'log (Sigstore) under one key for this ledger. Entries are permanent: nobody can remove one')
     parser.add_argument('--token', help='Personal PriceRanger token (prefer PRICERANGER_TOKEN env var)')
     parser.add_argument('--api-url', default=API_URL)
     parser.add_argument('--mcp-url', default=MCP_URL)
     args = parser.parse_args(argv)
 
+    args.timestamp = args.timestamp or args.public_record
     if args.timestamp:
         import seal_timestamps
     token = resolve_token(args.token)
@@ -775,7 +778,8 @@ def main(argv: list[str] | None = None) -> int:
                 seen = run_cycle(args, model_name, model_mod, assets, token)
             finally:
                 # Also after a cycle that failed part way: the seals it did write are still open.
-                line = seal_timestamps.describe(seal_timestamps.stamp(args.ledger_dir, key)) if args.timestamp else None
+                line = seal_timestamps.describe(seal_timestamps.stamp(
+                    args.ledger_dir, key, public=args.public_record)) if args.timestamp else None
                 if line:
                     print(f'  {line}')
             heartbeat(args.ledger_dir, key, args.watch, interval, seen)
