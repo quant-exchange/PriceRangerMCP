@@ -1364,19 +1364,21 @@ def assist(args):
 
 
 def backup(args):
-    used = set()
+    used = {}
     history = args.runs_dir / 'history.jsonl'
     if history.exists():
         with history.open(encoding='utf-8') as stream:
-            used = {json.loads(text)['model'] for text in stream}
+            for text in stream:
+                run = json.loads(text)
+                used[run['model_sha256']] = run['model']
     result = workspace.backup({'lab_runs': args.runs_dir, 'forward_ledger': args.ledger_dir, 'executions': args.exec_dir},
                               args.models, args.to, args.runs_dir, used)
     print(json.dumps(result))
     print('Checked. This file is not encrypted: it holds your models, results and market data. '
           'Copy it to another device, and keep it private.', file=sys.stderr)
     if result['models_not_found']:
-        print(f'Not included, because their .py files are not in {args.models}: {", ".join(result["models_not_found"])}. '
-              'Use --models FOLDER.', file=sys.stderr)
+        print(f'These replayed model versions are not in the backup: {", ".join(result["models_not_found"])}. Their files '
+              'were edited since, or are in another folder: add it with --models FOLDER [FOLDER ...].', file=sys.stderr)
 
 
 def main(argv=None):
@@ -1418,7 +1420,7 @@ def main(argv=None):
             p.add_argument('--yes', action='store_true', help='Set it (otherwise preview only)')
         if name == 'backup':
             p.add_argument('--to', type=Path, default=Path('backups'), help='Folder for the zip, ideally on another device')
-            p.add_argument('--models', type=Path, default=Path('.'), help='Folder holding your model .py and .md files')
+            p.add_argument('--models', type=Path, nargs='+', default=[Path('.')], help='Folders holding your model .py and .md files')
         if name == 'exec':
             p.add_argument('action', choices=('ingest', 'report', 'verify'),
                            help='ingest bot reports, print the three-way reconciliation, or check every chain')

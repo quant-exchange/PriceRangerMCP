@@ -70,7 +70,7 @@ Put `python priceranger_lab.py` before each terminal command. `manage list` prin
 
 - **AI brief.** What you tried, how each idea failed, what is running and how high the bar now is.
   Paste it at the start of a chat so your assistant stops suggesting ideas that already failed. You see
-  the text before you copy it. It includes model names, notes and scores, but no prices, code or token.
+  the text before you copy it ([example](docs/img/model_lab_brief.webp)). It includes model names, notes and scores, but no prices, code or token.
   Whatever you paste or attach goes to that AI's provider.
 - **Status.** *Running*, *Market closed* and *Stopped* are different things. Forward runners save a heartbeat
   and the reason they ended. Older runners have none, so the Lab judges them by their newest forecasts.
@@ -81,7 +81,8 @@ Put `python priceranger_lab.py` before each terminal command. `manage list` prin
   it until the next forecast is sealed. After that, a new idea needs a new model version. Stopping early
   is not a way out: a test that never finishes runs out of time.
 - **Backups.** One zip of your replays, seals, bot reports and the `.py` and `.md` files in this folder,
-  re-read and checked before the command says it worked. **It is not encrypted**, and it does not include
+  re-read and checked before the command says it worked. If your models live elsewhere, add
+  `--models FOLDER [FOLDER ...]`. It names any replayed model version whose exact file it could not find. **It is not encrypted**, and it does not include
   `.env`. Copy it to another device and keep it private. `restore BACKUP.zip --to NEW_FOLDER` checks every
   file and never overwrites an existing workspace.
 
@@ -329,9 +330,9 @@ places orders, changes the forecast score or rewrites a seal.
 
 ### Step 3: Seal Predictions on the Local SHA-256 Forward Clock
 
-![Forward clock with a settled synthetic forecast, track controls and local checksum details](docs/img/model_lab_step3_clock.webp)
+![Forward clock with a finish line in progress, a settled synthetic forecast and track controls](docs/img/model_lab_step3_clock.webp)
 
-*One settled 4-hour synthetic forecast (`SIM`), not proof of a market edge.*
+*One settled 1-hour synthetic forecast (`SIM`), day 1 of a 10-day finish line. Not proof of a market edge.*
 
 Open **Forward test** to see when the forecast was recorded and how it settled.
 **Pause track** stops new seals for the linked model version, benchmark and horizon.

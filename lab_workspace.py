@@ -637,8 +637,9 @@ def stable_bytes(path):
     return data
 
 
-def backup(sources, models, dest, runs_dir, used=()):
-    """One zip of the workspace and the model files beside it, re-read and checked before it is reported as good."""
+def backup(sources, models, dest, runs_dir, used=None):
+    """One zip of the workspace and its model files, re-read and checked before it is reported as good. `models` is a
+    list of folders; `used` maps each replayed model file's SHA-256 to its name, to say which versions are missing."""
     now = timer.utc_now()
     files = []
     for name, root in sources.items():
@@ -648,10 +649,14 @@ def backup(sources, models, dest, runs_dir, used=()):
             inside = path.relative_to(root)
             if path.is_file() and path.name not in SKIP and timer.HEARTBEATS not in inside.parts:
                 files.append((f'{name}/{inside.as_posix()}', path))
-    for root, prefix in ((models, 'models'), (models / 'private_models', 'models/private_models')):
-        if root.is_dir():
-            files += [(f'{prefix}/{p.name}', p) for p in sorted(root.iterdir())
-                      if p.is_file() and p.suffix in MODEL_FILES and not p.name.startswith('.')]
+    for i, folder in enumerate(models):
+        if not folder.is_dir():
+            raise ValueError(f'No model folder at {folder}')
+        prefix = 'models' if len(models) == 1 else f'models/{i + 1}-{folder.resolve().name}'
+        for root, inside in ((folder, prefix), (folder / 'private_models', f'{prefix}/private_models')):
+            if root.is_dir():
+                files += [(f'{inside}/{p.name}', p) for p in sorted(root.iterdir())
+                          if p.is_file() and p.suffix in MODEL_FILES and not p.name.startswith('.')]
     if not any(name.split('/')[0] != 'models' for name, _ in files):
         raise ValueError('Nothing to back up: no Lab workspace here')
     dest.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -672,9 +677,9 @@ def backup(sources, models, dest, runs_dir, used=()):
         os.replace(tmp, target)
     finally:
         tmp.unlink(missing_ok=True)
-    names = {Path(n).stem for n in digests if n.startswith('models/') and n.endswith('.py')}
+    saved = {digest for name, digest in digests.items() if name.startswith('models/')}
     result = {'at': now.isoformat(), 'path': str(target.resolve()), 'files': len(digests), 'bytes': target.stat().st_size,
-              'models_not_found': sorted(set(used) - names)}
+              'models_not_found': sorted({f'{name}-{digest[:12]}' for digest, name in (used or {}).items() if digest not in saved})}
     write_private(runs_dir / BACKUP_NOTE, json.dumps(result))
     return result
 
