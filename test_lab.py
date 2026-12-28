@@ -859,8 +859,9 @@ class ModelLabTests(unittest.TestCase):
             self.assertFalse((ledger / 'trade' / 'trades').exists())
 
     def test_attempts_raise_the_bar_a_track_must_clear(self):
-        self.assertAlmostEqual(lab.attempt_bar(1), 1.645, places=3)
-        self.assertAlmostEqual(lab.attempt_bar(41), 3.03, places=2)
+        # Student t tables: few days need a higher bar, and many days approach the normal value.
+        for attempts, days, expected in ((1, 10, 1.833), (1, 11, 1.812), (5, 10, 2.821), (10, 29, 2.763), (41, 10 ** 5, 3.03)):
+            self.assertAlmostEqual(lab.workspace.attempt_bar(attempts, days), expected, places=2)
         self.assertEqual([lab.verdict(*args) for args in ((None, 1, 2), (3.1, 12, 3.03), (3.1, 5, 3.03),
                                                           (2.5, 12, 3.03), (1.0, 12, 3.03), (-1.0, 12, 3.03))],
                          ['collecting', 'proven', 'early', 'below_bar', 'unproven', 'negative'])
@@ -870,7 +871,7 @@ class ModelLabTests(unittest.TestCase):
             lab.seed_demo(args)
             state = lab.snapshot(args.runs_dir, args.ledger_dir, lab.inventory(args.runs_dir, args.ledger_dir))
             self.assertEqual(state['attempts']['count'], 7, 'every eval run counts; tracks of evaluated models do not')
-            self.assertAlmostEqual(state['attempts']['bar_t'], lab.attempt_bar(7))
+            self.assertAlmostEqual(state['attempts']['bar_t'], lab.workspace.attempt_bar(7, 10))
             with patch('sys.stdout') as out:
                 self.assertEqual(lab.main(['proof', '--runs-dir', str(args.runs_dir), '--ledger-dir', str(args.ledger_dir)]), 0)
             printed = json.loads(''.join(call.args[0] for call in out.write.call_args_list))
