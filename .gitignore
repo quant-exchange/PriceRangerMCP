@@ -6,6 +6,7 @@ __pycache__/
 .pytest_cache/
 lab_runs/
 forward_ledger/
+backups/
 executions/
 private_models/
 

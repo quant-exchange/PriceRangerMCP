@@ -19,9 +19,11 @@ import threading
 import time
 import types
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 import webbrowser
+import zipfile
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -30,6 +32,7 @@ from pathlib import Path
 import lab_alpaca
 import lab_execution
 import lab_fees
+import lab_workspace as workspace
 import starter_forward_timer as timer
 
 HERE = Path(__file__).resolve().parent
@@ -616,10 +619,11 @@ def eval_live(args):
 def forward_tick(args, model, key, digest, token):
     checked = types.SimpleNamespace(predict_live=lambda *inputs: checked_predict(model, *inputs))
     band = getattr(args, 'band', None)
-    namespace = timer.ledger_key(key, args.horizon)
+    namespace, seen = timer.ledger_key(key, args.horizon), {}
     for sym in args.assets:
         status = timer.track_status(args.ledger_dir, namespace)
         if status != 'active':
+            seen[sym] = {'status': status, 'at': timer.utc_now().isoformat()}
             settled = 0
             if timer.pending(args.ledger_dir, namespace, sym):
                 settled = timer.settle_ledger(args.ledger_dir, key, sym, receipts(sym, args.horizon, token),
@@ -638,10 +642,12 @@ def forward_tick(args, model, key, digest, token):
             # The timer hands the model the same as-of view as replay (timer.as_of_payload).
             status, _ = timer.issue_sealed_forecast(args.ledger_dir, key, checked, sym, p, live, horizon=args.horizon,
                                                     fee_bps=args.fee_bps)
+        seen[sym] = {'status': status, 'class': p.get('asset_class'), 'at': timer.utc_now().isoformat()}
         print(json.dumps({'model': key, 'sha256': digest, 'asset': sym, 'horizon': args.horizon,
                           'issue': status, 'new_settlements': settled}), flush=True)
         event(args, 'forward.tick', f'{sym} {args.horizon}H: {status}; {settled} newly settled.',
               model=key, asset=sym, horizon=args.horizon)
+    return seen
 
 
 def forward(args):
@@ -653,13 +659,22 @@ def forward(args):
         warn_notes(attach_notes(args, args.model, model, digest))
     token = timer.resolve_token()
     private_dir(args.ledger_dir)
-    while True:
-        forward_tick(args, model, key, digest, token)
-        ingest_reports(args)
-        if not args.watch or (timer.track_status(args.ledger_dir, namespace) == 'deleted'
-                              and not any(timer.pending(args.ledger_dir, namespace, sym) for sym in args.assets)):
-            break
-        time.sleep(60 * args.interval_minutes)
+    if namespace not in workspace.goals(args.ledger_dir):
+        print(f'[goal] No finish line yet. Decide what counts as a pass before you see results: '
+              f'goal set --track {namespace} --days 28 --yes', file=sys.stderr)
+    alive = (args.ledger_dir, namespace, args.watch, args.interval_minutes)
+    try:
+        while True:
+            timer.heartbeat(*alive)
+            timer.heartbeat(*alive, forward_tick(args, model, key, digest, token))
+            ingest_reports(args)
+            if not args.watch or (timer.track_status(args.ledger_dir, namespace) == 'deleted'
+                                  and not any(timer.pending(args.ledger_dir, namespace, sym) for sym in args.assets)):
+                break
+            time.sleep(60 * args.interval_minutes)
+    except BaseException as err:
+        timer.heartbeat(*alive, ended=timer.ending(err))
+        raise
 
 
 def ingest_reports(args):
@@ -713,8 +728,10 @@ def alpaca(args):
     if args.fees_only:
         print(json.dumps(result))
         return 0
-    event(args, 'exec.alpaca', f'{args.bot} ({result["account"]}): {result["orders"]} finished order(s), '
-          f'{result["accepted"]} new event(s), {result["rejected"]} refused.', bot=args.bot)
+    # A sync that found nothing is not news. Logging it would make every open dashboard reload its evidence.
+    if result['accepted'] or result['rejected'] or result['activities_added'] or result.get('error'):
+        event(args, 'exec.alpaca', f'{args.bot} ({result["account"]}): {result["orders"]} finished order(s), '
+              f'{result["accepted"]} new event(s), {result["rejected"]} refused.', bot=args.bot)
     print(json.dumps(result))
     return 1 if result['rejected'] or result.get('error') else 0
 
@@ -749,6 +766,7 @@ def verified(path, stamp, size):
 def inventory(runs, ledger, executions=None):
     paths = [runs / 'history.jsonl', runs / 'connection.json', runs / 'events.jsonl', ledger / timer.LIFECYCLE]
     paths.extend(sorted((runs / 'notes').glob('*.md')))
+    paths.extend(sorted((ledger / workspace.GOALS).glob('*.json')))
     for kind in ('issues', 'settlements', 'trades'):
         paths.extend(sorted(ledger.glob(f'*/{kind}/*/*.json')))
     if executions:
@@ -775,13 +793,15 @@ def day_proof(days):
 
 def snapshot(runs, ledger, files, demo=False, executions=None):
     state = {'demo': demo, 'runs': [], 'connection': {}, 'events': [], 'clocks': [], 'tracks': {}, 'notes': {},
-             'errors': [], 'executions': {'bots': {}, 'errors': []}}
+             'errors': [], 'executions': {'bots': {}, 'errors': []}, 'goals': {}, 'journal': []}
     issues, settled, traded = {}, {}, {}
     lifecycle = timer.lifecycle(ledger)
     for path, stamp, size in files:
         if path == ledger / timer.LIFECYCLE:
             continue
         try:
+            if path.parent == ledger / workspace.GOALS:
+                continue  # read and verified together below
             if path in (runs / 'history.jsonl', runs / 'events.jsonl'):
                 with path.open(encoding='utf-8') as f:
                     for number, line in enumerate(f, 1):
@@ -822,7 +842,14 @@ def snapshot(runs, ledger, files, demo=False, executions=None):
                 {'issues': issues, 'settlements': settled, 'trades': traded}[kind][namespace, asset, name] = obj
         except (OSError, KeyError, ValueError, TypeError) as err:
             state['errors'].append(f'{path.name}: {err}')
+    state['journal'] = [e for e in state['events'] if e.get('event') == 'agent.note'][-30:]
     state['events'] = state['events'][-20:]
+    finish = {}
+    try:
+        marks = {path: mark for path, *mark in files}
+        finish = workspace.goals(ledger, lambda path: verified(path, *marks[path]) if path in marks else timer.verify_sealed(path))
+    except (OSError, KeyError, ValueError, TypeError) as err:
+        state['errors'].append(f'Finish line: {err}')
     for gone in _VERIFIED.keys() - {path for path, _, _ in files}:
         del _VERIFIED[gone]
     for key in settled.keys() - issues.keys():
@@ -840,10 +867,13 @@ def snapshot(runs, ledger, files, demo=False, executions=None):
             t = None
         grouped[key[:2]].append((issue, s, t))
         seals[issue['sha256']] = {'track': key[0], 'issue': issue, 'clock': t}
+    judged = defaultdict(list)
     pooled = defaultdict(lambda: {'assets': 0, 'graded': [], 'days': defaultdict(lambda: [0.0, 0.0]), 'trades': [],
                                   'orders': 0, 'unsettled': 0, 'against': {}})
     for (namespace, asset), pairs in sorted(grouped.items()):
         pairs.sort(key=lambda pair: pair[0]['target_time_utc'])
+        if namespace in finish:
+            judged[namespace].append(pairs)
         recent, last, graded = [], None, []
         for issue, s, t in pairs:
             h = issue.get('horizon_hours', 1)
@@ -879,6 +909,8 @@ def snapshot(runs, ledger, files, demo=False, executions=None):
                                 'vs_band_pct': 100 * (1 - sum(s['model_score'] for s in graded) / b) if b else None,
                                 'coverage_pct': 100 * statistics.fmean(s['model_covered'] for s in graded) if graded else None,
                                 'recent': recent, **against})
+    state['goals'] = {track: {'goal': goal, 'days': workspace.goal_days(goal, judged[track], exposure_filter)}
+                      for track, goal in finish.items()}
     tried = {f"{r['model']}-{r['model_sha256'][:12]}" for r in state['runs'] if 'model_sha256' in r}
     count = len(state['runs']) + len({re.sub(r'_h\d+$', '', ns) for ns in pooled} - tried)
     bar = attempt_bar(count)
@@ -941,6 +973,7 @@ def dashboard_state(state):
                        and e.get('track', e.get('model')) not in deleted]
     state['clocks'] = [c for c in state['clocks'] if c['model'] not in deleted]
     state['tracks'] = {k: v for k, v in state['tracks'].items() if k not in deleted}
+    state['goals'] = {k: v for k, v in state['goals'].items() if k not in deleted}
     visible = set(state['tracks']) | {r['track'] for r in state['runs']}
     for version in {k.split('@')[0].removesuffix('_h4') for k in deleted} - {
             k.split('@')[0].removesuffix('_h4') for k in visible}:
@@ -957,6 +990,7 @@ class Feed:
         self.runs, self.ledger, self.demo, self.executions = runs, ledger, demo, executions
         self.revision, self.files, self.body = 0, None, json.dumps({'loading': 'Verifying sealed files'}).encode()
         self.changed = threading.Condition()
+        self.light = None    # the state without per-row series, for Today and the text written for an AI
         self.marks, self.swept = None, 0.0
 
     def refresh(self, full=True):
@@ -966,8 +1000,9 @@ class Feed:
         files = inventory(self.runs, self.ledger, self.executions)
         if files != self.files:
             state = snapshot(self.runs, self.ledger, files, self.demo, self.executions)
-            body = json.dumps(dashboard_state(state), allow_nan=False).encode()
-            self.files = files
+            state = dashboard_state(state)
+            body = json.dumps(state, allow_nan=False).encode()
+            self.light, self.files = workspace.slim(state), files
             if self.body != body:
                 with self.changed:
                     self.body = body
@@ -1041,26 +1076,60 @@ def serve(args, demo=False):
                 if not 0 < length <= 2048:
                     raise ValueError('Expected a small management request')
                 data = json.loads(self.rfile.read(length))
-                if (not isinstance(data, dict) or data.get('confirm') is not True
-                        or data.get('action') not in ('archive', 'restore', 'delete')
-                        or set(data) not in ({'action', 'confirm', 'run'}, {'action', 'confirm', 'track'})):
-                    raise ValueError('Confirm one replay or track action')
-                result = manage(args, data['action'], run_id=data.get('run'), track=data.get('track'), confirm=True)
+                if not isinstance(data, dict) or data.get('confirm') is not True:
+                    raise ValueError('Confirm this action')
+                if data.get('action') == 'goal' and set(data) == {'action', 'confirm', 'track', 'days', 'improvement', 'measure'}:
+                    result = goal(args, data['track'], data['days'], data['improvement'], data['measure'], confirm=True)
+                elif data.get('action') in ('archive', 'restore', 'delete') and set(data) in (
+                        {'action', 'confirm', 'run'}, {'action', 'confirm', 'track'}):
+                    result = manage(args, data['action'], run_id=data.get('run'), track=data.get('track'), confirm=True)
+                else:
+                    raise ValueError('Confirm one replay, track or finish line action')
             except (ValueError, TypeError, KeyError, OSError) as err:
-                body = json.dumps({'error': str(err)}).encode()
-                self.send_response(400)
-                self.send_header('Content-Type', 'application/json')
-                self.send_header('Content-Length', str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
+                self.refuse(err)
                 return
             body = json.dumps(result).encode()
             self.headers_for('application/json', len(body))
             self.wfile.write(body)
 
+        def refuse(self, err):
+            body = json.dumps({'error': str(err)}).encode()
+            self.send_response(400)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def view(self, name, query):
+            """Small answers computed on request, so a clock or a comparison never resends the whole evidence."""
+            if feed.light is None:
+                raise ValueError('Still verifying sealed files')
+            now_state = workspace.today(feed.light, args.ledger_dir, args.runs_dir)
+            if name == 'today':
+                return now_state
+            if name == 'brief':
+                return {'text': workspace.brief(feed.light, now_state)}
+            if name == 'review':
+                return {'text': workspace.review(feed.light, now_state, query.get('run'))}
+            wanted = [query.get('a'), query.get('b')]
+            if not set(wanted) <= {r['id'] for r in feed.light['runs']}:
+                raise ValueError('Unknown replay in this workspace')
+            found = workspace.load_runs(args.runs_dir, set(wanted))
+            return workspace.compare(found[wanted[0]], found[wanted[1]], query.get('asset'))
+
         def do_GET(self):
             if request_host(self.headers.get('Host')) not in allowed_hosts:
                 self.send_error(403)
+                return
+            path, _, query = self.path.partition('?')
+            if path in (base + 'today', base + 'brief', base + 'review', base + 'compare'):
+                try:
+                    body = json.dumps(self.view(path[len(base):], dict(urllib.parse.parse_qsl(query))), allow_nan=False).encode()
+                except (ValueError, TypeError, KeyError, OSError) as err:
+                    self.refuse(err)
+                    return
+                self.headers_for('application/json', len(body))
+                self.wfile.write(body)
                 return
             if self.path not in assets and self.path not in (base + 'state', base + 'events'):
                 self.send_error(404, 'Open the private loopback URL printed by the Lab CLI')
@@ -1188,6 +1257,9 @@ def seed_demo(args):
                 continue
             # Reserve the third-last target so even the standard demo's order has time to settle.
             name = f'{model.__name__}-{digest[:12]}'
+            if not quantum:
+                workspace.set_goal(args.ledger_dir, timer.ledger_key(name, h), {'count': 4, 'bar_t': attempt_bar(4)}, days=10,
+                                   measure='trades', now=timer.parse_utc(a))
             timer.issue_sealed_forecast(args.ledger_dir, name, model, 'SIM', past,
                                         {'target_utc': timer.parse_utc(t), 'anchor': price, 'band_lo': low, 'band_hi': high},
                                         now_utc=timer.parse_utc(a) + HOUR, horizon=h)
@@ -1249,13 +1321,73 @@ def proof(args):
     return 1 if state['errors'] else 0
 
 
+def load_state(args):
+    return snapshot(args.runs_dir, args.ledger_dir, inventory(args.runs_dir, args.ledger_dir, args.exec_dir),
+                    executions=args.exec_dir)
+
+
+def goal(args, track, days, improvement, measure, confirm=False):
+    """Set a finish line for a track this workspace has replayed or sealed."""
+    if not isinstance(track, str) or track not in workspace_index(args)[1]:
+        raise ValueError('Unknown track in this workspace. Run eval on the model first, or use manage list')
+    attempts = load_state(args)['attempts']
+    if not confirm:
+        return {'track': track, 'days': days, 'min_improvement': improvement, 'measure': measure, 'bar_t': attempts['bar_t'],
+                'confirmed': False}
+    result = workspace.set_goal(args.ledger_dir, track, attempts, days, improvement, measure)
+    event(args, 'goal.set', f'Finish line set: {days} days, {measure}.', track=track)
+    return {**result, 'confirmed': True}
+
+
+def assist(args):
+    """brief, today, review, compare and goal list: the workspace as text for a person or their AI."""
+    full = load_state(args)
+    state = workspace.slim(dashboard_state(full))
+    now_state = workspace.today(state, args.ledger_dir, args.runs_dir)
+    if args.command == 'brief':
+        print(json.dumps({'today': now_state, 'attempts': state['attempts'], 'journal': state['journal']}, allow_nan=False)
+              if args.json else workspace.brief(state, now_state))
+    elif args.command == 'today':
+        print(json.dumps(now_state, allow_nan=False))
+    elif args.command == 'review':
+        print(workspace.review(state, now_state, args.run))
+    elif args.command == 'compare':
+        if not {args.run_a, args.run_b} <= {r['id'] for r in state['runs']}:
+            raise ValueError('Unknown replay in this workspace. Find IDs with manage list')
+        found = workspace.load_runs(args.runs_dir, {args.run_a, args.run_b})
+        result = workspace.compare(found[args.run_a], found[args.run_b], args.asset)
+        print(json.dumps({k: v for k, v in result.items() if k != 'points'}, allow_nan=False))
+    else:
+        print(json.dumps({t['track']: t['goal'] for t in now_state['tests'] if t['goal']}, allow_nan=False))
+
+
+def backup(args):
+    used = set()
+    history = args.runs_dir / 'history.jsonl'
+    if history.exists():
+        with history.open(encoding='utf-8') as stream:
+            used = {json.loads(text)['model'] for text in stream}
+    result = workspace.backup({'lab_runs': args.runs_dir, 'forward_ledger': args.ledger_dir, 'executions': args.exec_dir},
+                              args.models, args.to, args.runs_dir, used)
+    print(json.dumps(result))
+    print('Checked. This file is not encrypted: it holds your models, results and market data. '
+          'Copy it to another device, and keep it private.', file=sys.stderr)
+    if result['models_not_found']:
+        print(f'Not included, because their .py files are not in {args.models}: {", ".join(result["models_not_found"])}. '
+              'Use --models FOLDER.', file=sys.stderr)
+
+
 def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__)
     commands = cli.add_subparsers(dest='command', required=True)
-    for name in ('serve', 'connect', 'eval', 'forward', 'settle', 'note', 'notes', 'proof', 'exec', 'alpaca', 'manage'):
+    restoring = commands.add_parser('restore', help='Check a backup and unpack it into a new folder')
+    restoring.add_argument('backup', type=Path)
+    restoring.add_argument('--to', type=Path, required=True, help='A new or empty folder')
+    for name in ('serve', 'connect', 'eval', 'forward', 'settle', 'note', 'notes', 'proof', 'exec', 'alpaca', 'manage',
+                 'today', 'brief', 'review', 'compare', 'goal', 'backup'):
         p = commands.add_parser(name)
         p.add_argument('--runs-dir', type=Path, default=Path('lab_runs'))
-        if name in ('serve', 'eval', 'forward', 'settle', 'proof', 'exec', 'manage'):
+        if name not in ('connect', 'note', 'notes', 'alpaca'):
             p.add_argument('--ledger-dir', type=Path, default=Path('forward_ledger'))
         if name == 'manage':
             p.add_argument('action', choices=('list', 'archive', 'restore', 'delete'))
@@ -1263,9 +1395,28 @@ def main(argv=None):
             target.add_argument('--run', help='A replay ID from manage list')
             target.add_argument('--track', help='Exact track ID from manage list, including @band and _h4 if present')
             p.add_argument('--yes', action='store_true', help='Confirm this action (otherwise preview only)')
-        if name in ('serve', 'eval', 'forward', 'proof', 'exec', 'alpaca'):
+        if name not in ('connect', 'note', 'notes', 'settle', 'manage'):
             p.add_argument('--exec-dir', type=Path, default=Path('executions'),
                            help='Paper and live bot reports, one folder per bot (see README, "Connect a bot")')
+        if name == 'brief':
+            p.add_argument('--json', action='store_true', help='Structured output instead of Markdown')
+        if name == 'review':
+            p.add_argument('--run', required=True, help='A replay ID from manage list')
+        if name == 'compare':
+            p.add_argument('run_a', help='A replay ID from manage list')
+            p.add_argument('run_b')
+            p.add_argument('--asset', help='Only this asset (default: every asset they share)')
+        if name == 'goal':
+            p.add_argument('action', choices=('list', 'set'))
+            p.add_argument('--track', help='Exact track ID from manage list')
+            p.add_argument('--days', type=int, default=28, help='Days with results before it is judged (10-365)')
+            p.add_argument('--improvement', type=float, default=0.0,
+                           help='Smallest pass: %% better score, or bps a trade after costs with --measure trades')
+            p.add_argument('--measure', choices=('forecast', 'trades'), default='forecast')
+            p.add_argument('--yes', action='store_true', help='Set it (otherwise preview only)')
+        if name == 'backup':
+            p.add_argument('--to', type=Path, default=Path('backups'), help='Folder for the zip, ideally on another device')
+            p.add_argument('--models', type=Path, default=Path('.'), help='Folder holding your model .py and .md files')
         if name == 'exec':
             p.add_argument('action', choices=('ingest', 'report', 'verify'),
                            help='ingest bot reports, print the three-way reconciliation, or check every chain')
@@ -1345,6 +1496,20 @@ def main(argv=None):
         return notes(args)
     elif args.command == 'proof':
         return proof(args)
+    elif args.command in ('today', 'brief', 'review', 'compare', 'goal', 'backup', 'restore'):
+        try:
+            if args.command == 'backup':
+                backup(args)
+            elif args.command == 'restore':
+                print(json.dumps(workspace.restore(args.backup, args.to)))
+            elif args.command == 'goal' and args.action == 'set':
+                print(json.dumps(goal(args, args.track, args.days, args.improvement, args.measure, confirm=args.yes)))
+                if not args.yes:
+                    print('Preview only. Repeat with --yes to set it.', file=sys.stderr)
+            else:
+                assist(args)
+        except (ValueError, TypeError, KeyError, OSError, zipfile.BadZipFile) as err:
+            return cli.error(str(err))
     elif args.command == 'manage':
         try:
             result = manage(args, args.action, run_id=args.run, track=args.track, confirm=args.yes)

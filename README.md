@@ -33,7 +33,7 @@ The Lab opens a private page on your computer. If it doesn't open automatically,
 printed in the terminal. Everything in this demo is synthetic, including the account reports.
 Press **Ctrl+C** to stop the server and discard the temporary demo.
 
-![Model Lab: search and manage replays, compare scores and coverage, then inspect a highlighted miss](docs/img/model_lab_step1_replay.webp)
+![Model Lab: what needs you today, a searchable list of replays, then the selected model's score, coverage and a highlighted miss](docs/img/model_lab_step1_replay.webp)
 
 *4-hour synthetic example. Regime quantiles caught 55 of 60 closes. The 8.62% improvement
 is a lower forecast score, not a trading return.*
@@ -46,6 +46,44 @@ The bundled demo stays separate from your editor experiments.
 **Prefer a guided tour?** Give [START.md](START.md) to your coding assistant and say,
 “Walk me through the offline demo. Explain one miss and show me what changes when fees rise.”
 In VS Code you can also use **Tasks: Run Task → Model Lab: synthetic demo**.
+
+## Work with your AI, day after day
+
+The Lab is built for one person, a coding assistant and a private workspace. These run on your computer
+and contact nothing.
+
+| What you want | In the dashboard | In the terminal |
+|---|---|---|
+| **What needs me today?** | **Today**, at the top | `today` |
+| **Give a new AI chat a memory** | **Copy AI brief** | `brief` |
+| **Is my forward test still running?** | **Today → All forward tests** | `today` |
+| **Decide what counts as a pass** | **Forward test → Set finish line** | `goal set --track TRACK --days 28 --yes` |
+| **Ask another AI to break a model** | **Replay → Get a second opinion** | `review --run REPLAY_ID` |
+| **Compare two models fairly** | **Replay → Compare with** | `compare REPLAY_A REPLAY_B` |
+| **Survive a dead laptop** | A reminder in **Today** | `backup --to /path/on/another/device` |
+
+Put `python priceranger_lab.py` before each terminal command. `manage list` prints the IDs.
+
+![Two models on the same 60 synthetic hours: their ranges, scores, coverage and which one missed](docs/img/model_lab_compare.webp)
+
+*Synthetic example. The better overall score won on only 4 of 10 days, which is why the Lab shows both.*
+
+- **AI brief.** What you tried, how each idea failed, what is running and how high the bar now is.
+  Paste it at the start of a chat so your assistant stops suggesting ideas that already failed. You see
+  the text before you copy it. It includes model names, notes and scores, but no prices, code or token.
+  Whatever you paste or attach goes to that AI's provider.
+- **Status.** *Running*, *Market closed* and *Stopped* are different things. Forward runners save a heartbeat
+  and the reason they ended. Older runners have none, so the Lab judges them by their newest forecasts.
+  Stock hours follow New York evenings, weekends and exchange holidays. An unusual closure can look like a stop.
+- **Finish lines.** Choose the days and the least improvement before you look. Only forecasts sealed
+  afterwards count. The test is judged **once**, on the first days with results, and needs the better score
+  (or a profit after costs), 88–92% coverage for a forecast, and a steady day-to-day result. You can correct
+  it until the next forecast is sealed. After that, a new idea needs a new model version. Stopping early
+  is not a way out: a test that never finishes runs out of time.
+- **Backups.** One zip of your replays, seals, bot reports and the `.py` and `.md` files in this folder,
+  re-read and checked before the command says it worked. **It is not encrypted**, and it does not include
+  `.env`. Copy it to another device and keep it private. `restore BACKUP.zip --to NEW_FOLDER` checks every
+  file and never overwrites an existing workspace.
 
 ## Three things to try
 
@@ -161,7 +199,7 @@ docker run --rm -e PRICERANGER_TOKEN -v priceranger-lab:/workspace priceranger-l
 docker run --rm -it -e PRICERANGER_TOKEN -v priceranger-lab:/workspace -p 127.0.0.1:8765:8765 priceranger-lab serve
 ```
 
-**Commands:** `demo`, `serve`, `connect`, `eval`, `forward`, `settle`, `proof`, `manage`, `exec`, `alpaca`, `notes`, `note`, `timer`,
+**Commands:** `demo`, `serve`, `today`, `brief`, `goal`, `compare`, `review`, `backup`, `restore`, `connect`, `eval`, `forward`, `settle`, `proof`, `manage`, `exec`, `alpaca`, `notes`, `note`, `timer`,
 `tree`, `neural`, `band-check`, `quickstart`, `notebook`, `test`, `versions` and `shell`. Run the image with
 no command to list them.
 
@@ -891,6 +929,7 @@ virtual environment: installing the updated requirements does not remove older p
 | `starter_tree_model.py` & `starter_neural_model.py` | Standalone walk-forward baselines: a boosted quantile tree (XGBoost or scikit-learn) and a pure-NumPy neural net, 1H or 4H | Token |
 | `priceranger_band_check.py` | Grades PriceRanger's published 90% band against EWMA, GARCH(1,1) and a time-of-day EWMA: the same script our server runs for the public scorecard | Token |
 | `lab_execution.py` & `execution_v1.schema.json` | Execution feedback: the `priceranger.execution.v1` schema any paper or live bot reports in, the hash-chained ledger, and the three-way reconciliation (replay, sealed clock, account) | None |
+| `lab_workspace.py` | The solo workflow: today, AI brief, test status, finish lines, comparison, review prompt and backups | None |
 | `lab_alpaca.py` & `lab_fees.py` | Read-only Alpaca sync (GET requests only): finished orders, partial fills and posted fees, linked to seals by `client_order_id` | Your Alpaca keys, never stored |
 | `starter_forward_timer.py` | SHA-256 write-once forward clock (bands and trades) used by Model Lab and standalone runs | Token for live seals |
 | `Dockerfile`, `docker-compose.yml` & `docker-entrypoint.sh` | One image with the Lab, the starter models and the research stack (see "Run the Lab in Docker") | Token at run time for live data |

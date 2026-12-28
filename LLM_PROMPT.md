@@ -7,6 +7,19 @@ an API, or incorporate your real ledger. Stop it with Ctrl+C before starting the
 Keep `lab_ui.html` and `pricerangerai-wordmark.png` beside the Lab script: both views use the
 bundled website wordmark without contacting an image or font service.
 
+## Start every session with the brief
+
+Run `python priceranger_lab.py brief` first (or paste the dashboard's **Copy AI brief**). It lists what was
+already tried, how each idea failed, what is running and how high the bar is. Then:
+
+- Do not repeat a failed idea unless you can say what is different this time.
+- Record the hypothesis with `note` before you test it: the next session reads those notes.
+- Before a forward test, agree a finish line with me and set it with `goal set --track TRACK --days N --yes`.
+  Never set, change or work around one without asking. It locks with the first forecast sealed after it.
+- Use `compare REPLAY_A REPLAY_B` to compare two versions. It scores only the hours both forecast.
+- `review --run REPLAY_ID` writes a prompt for a *different* AI. Do not answer it yourself for a model you built.
+- Suggest `backup` after meaningful work. Never upload a backup anywhere: it is not encrypted.
+
 ## Paste into your coding assistant
 
 > Help me build a Python model for PriceRanger's 90% price range. Read this file first. Use only a
