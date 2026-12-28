@@ -140,6 +140,9 @@ class GoalTests(unittest.TestCase):
             for bad in ({'days': 9}, {'days': True}, {'improvement': -1}, {'improvement': float('nan')}, {'measure': 'vibes'}):
                 with self.assertRaises(ValueError):
                     ws.set_goal(ledger, 'other', self.BAR, **bad)
+            for escape in ('../m-1', 'a/b', '', '..'):
+                with self.assertRaisesRegex(ValueError, 'Not a track name'):
+                    ws.set_goal(ledger, escape, self.BAR)
             path = ledger / ws.GOALS / 'm-1.json'
             path.write_text(path.read_text().replace('"days": 20', '"days": 10'))
             with self.assertRaises(ValueError):

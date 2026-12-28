@@ -166,6 +166,8 @@ def last_issue(ledger, track):
 def set_goal(ledger, track, attempts, days=28, improvement=0.0, measure='forecast', now=None):
     """Fix what counts as a pass before the results exist. Only forecasts sealed afterwards count. The finish line can
     be corrected until the first of them; after that it stands, and a new idea needs a new model version."""
+    if not re.fullmatch(r'[\w-][\w.@-]{0,199}', track):
+        raise ValueError('Not a track name')
     if isinstance(days, bool) or not isinstance(days, int) or not 10 <= days <= 365:
         raise ValueError('Choose 10 to 365 days')
     if isinstance(improvement, bool) or not isinstance(improvement, (int, float)) or not 0 <= improvement <= 1000:
@@ -506,8 +508,8 @@ def review(state, now_state, run_id):
     s = run['summary']
     test = next((t for t in now_state['tests'] if t['track'] == run['track']), None)
     out = [f'# Try to break this model: {line(run["note"] or run["model"], 120)}', '',
-           'You did not build this model. Your job is to find out why its result might not be real. Do not be polite '
-           'about it, and do not suggest improvements until you have tried to prove it wrong.', '',
+           ('You did not build this model. Your job is to find out why its result might not be real. Do not be polite '
+            'about it, and do not suggest improvements until you have tried to prove it wrong.'), '',
            f'I will attach `{run["model"]}.py`' + (f' and `{run["model"]}.md`' if idea(state, run['track']) else '')
            + '. If they are missing, ask for them first.', '', '## What it claims', '',
            f'- It forecasts a 90% range for the close {run["horizon"]} hour{"s" * (run["horizon"] > 1)} ahead on {", ".join(run["assets"])}.',
@@ -532,8 +534,8 @@ def review(state, now_state, run_id):
     if state['demo']:
         out.append('- These are synthetic demo prices, not a market result.')
     out += ['', '## Check these', '',
-            '1. **Peeking.** Can any input include information from after the forecast was made? Check every timestamp, '
-            'join, rolling window, normalisation and fitted parameter.',
+            ('1. **Peeking.** Can any input include information from after the forecast was made? Check every timestamp, '
+             'join, rolling window, normalisation and fitted parameter.'),
             '2. **Luck.** Could this be the best of many tries, one good stretch, or one asset carrying the rest?',
             '3. **Hidden tuning.** Were the settings chosen on the same period it is scored on?',
             '4. **Weak comparison.** Is the benchmark a fair one for this asset and horizon? Would a simpler model do as well?',

@@ -1328,7 +1328,9 @@ def load_state(args):
 
 def goal(args, track, days, improvement, measure, confirm=False):
     """Set a finish line for a track this workspace has replayed or sealed."""
-    if not isinstance(track, str) or track not in workspace_index(args)[1]:
+    # Use the workspace's own copy of the name: a browser's text never becomes part of a path.
+    track = next((known for known in workspace_index(args)[1] if known == track), None)
+    if track is None:
         raise ValueError('Unknown track in this workspace. Run eval on the model first, or use manage list')
     attempts = load_state(args)['attempts']
     if not confirm:
