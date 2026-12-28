@@ -220,7 +220,7 @@ A model may also return a trading rule beside its band, which the Lab seals and 
 - **Edge badge:** each track in `proof` has `edge: {kind, earned, checks}`. `forecast` needs 10+ sealed days, a `t`
   past the bar and 88–92% coverage. `trading` (in `strategy`) needs 10+ days with fills, a `t` past the bar, a profit
   per trade after costs, and more than the market's own move explains. A missed or expired finish line blocks either.
-  It can be lost again. A forecast edge is not a profit, and a trading edge uses simulated fills.
+  Only finished UTC days count. It can be lost again. A forecast edge is not a profit, and a trading edge uses simulated fills.
 - **Forward:** `forward_ledger/<model>-<entry-hash>[_h4]/{issues,settlements,trades}/<ASSET>/`
   is the original timer format. A changed entry file gets a new track. Changes to **imports,
   weights or environment** aren't in that entry hash: version your whole model separately.

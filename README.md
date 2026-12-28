@@ -278,7 +278,7 @@ before the outcome and then graded. The Lab keeps the two apart:
 | **TRADING EDGE** | Sealed orders made money after costs for 10+ days, too steadily for luck, and by more than the market's own move explains. Fills are simulated. |
 
 A short test needs a higher bar: after 41 attempts, t ≥ 4.16 at 10 days but 3.34 at 28. A missed finish line blocks the
-badge, and a model that fades loses it. Checking every day still gives luck more chances, so the strongest
+badge, and a model that fades loses it. Only finished UTC days count, so one rough hour cannot flip a badge. Checking every day still gives luck more chances, so the strongest
 evidence is a finish line you set before the test. Demo data can never earn a badge.
 
 ---

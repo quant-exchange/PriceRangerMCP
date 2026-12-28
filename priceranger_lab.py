@@ -930,9 +930,12 @@ def snapshot(runs, ledger, files, demo=False, executions=None):
     count = len(state['runs']) + len({re.sub(r'_h\d+$', '', ns) for ns in pooled} - tried)
     bar = functools.lru_cache(maxsize=None)(lambda days: workspace.attempt_bar(count, days))
     state['attempts'] = {'count': count, 'bar_t': bar(workspace.EDGE_DAYS), 'bar_t_28': bar(28)}
+    today = f'{timer.utc_now():%Y-%m-%d}'
     for namespace, track in pooled.items():
         graded, band = track['graded'], sum(s['band_score'] for s in track['graded'])
-        proof = day_proof(track['days'])
+        # Each day weighs the same, so one still in progress would let a few hours grant or remove a badge.
+        done = {day: scores for day, scores in track['days'].items() if day < today}
+        proof = day_proof(done)
         proof['bar_t'] = bar(max(proof['days'], workspace.EDGE_DAYS))
         coverage = 100 * statistics.fmean(s['model_covered'] for s in graded) if graded else None
         goal = workspace.judge(state['goals'].get(namespace), timer.utc_now(), demo)
@@ -941,10 +944,12 @@ def snapshot(runs, ledger, files, demo=False, executions=None):
             'assets': track['assets'], 'graded': len(graded),
             'vs_band_pct': 100 * (1 - sum(s['model_score'] for s in graded) / band) if band else None,
             'coverage_pct': coverage, **proof, 'verdict': verdict(proof['t'], proof['days'], proof['bar_t']),
-            'last_day': max(track['days'], default=None),
+            'last_day': max(done, default=None),
             'edge': workspace.edge('forecast', proof, coverage, goal, demo), **track['against']}
         if track['orders']:
             strategy = trade_summary(track['trades'], pending=track['unsettled'])
+            ended = trade_summary([t for t in track['trades'] if t['filled'] and t['entry_bar_utc'][:10] < today])
+            strategy.update({k: ended[k] for k in ('days', 'days_positive', 'mean_daily_bps', 't')})
             strategy['bar_t'] = bar(max(strategy['days'], workspace.EDGE_DAYS))
             strategy['verdict'] = verdict(strategy['t'], strategy['days'], strategy['bar_t'])
             strategy['edge'] = workspace.edge('trading', strategy, goal=goal, demo=demo)
@@ -1020,7 +1025,7 @@ class Feed:
         if not full and marks == self.marks and started - self.swept < self.FULL_SWEEP_SECONDS:
             return
         files = inventory(self.runs, self.ledger, self.executions)
-        today = timer.utc_now().date()    # a finish line can run out without any file changing
+        today = timer.utc_now().date()    # a day can end, or a finish line run out, without any file changing
         if (files, today) != (self.files, self.date):
             state = snapshot(self.runs, self.ledger, files, self.demo, self.executions)
             state = dashboard_state(state)

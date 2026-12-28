@@ -533,6 +533,13 @@ class ModelLabTests(unittest.TestCase):
             state = lab.snapshot(args.runs_dir, args.ledger_dir, lab.inventory(args.runs_dir, args.ledger_dir))
             self.assertEqual({t['days'] for t in state['tracks'].values()}, {1})
             self.assertEqual(set(state['tracks']), {c['model'] for c in state['clocks']})
+            # Every day weighs the same, so a day still in progress must not move the test.
+            last = max(t['last_day'] for t in state['tracks'].values())
+            with patch.object(lab.timer, 'utc_now', return_value=lab.timer.parse_utc(f'{last} 23:00:00')):
+                early = lab.snapshot(args.runs_dir, args.ledger_dir, lab.inventory(args.runs_dir, args.ledger_dir))
+            for track in early['tracks'].values():
+                self.assertEqual((track['days'], track['strategy']['days'], track['last_day']), (0, 0, None))
+                self.assertTrue(track['graded'])
 
     def test_trades_fill_after_the_seal_and_exits_are_settled_conservatively(self):
         decided = datetime(2026, 12, 1, 10, 0, 30, tzinfo=timezone.utc)
