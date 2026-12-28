@@ -289,11 +289,16 @@ def missing(badge):
     return '; '.join(f'{name.lower()}: {value}' for name, value, ok in badge['checks'] if not ok)
 
 
+def tally(won, days, tied):
+    """A model that keeps the band on some days did not lose them, so ties are named whenever there are any."""
+    return f'won {won}, lost {days - won - tied}, tied {tied} days' if tied else f'better on {won} of {days} days'
+
+
 def past_days(daily):
     """What a replay's daily record says, for the reader who only sees PASS."""
     if daily['t'] is None:
         return f'{daily["days"]} days is too few to judge' if daily['days'] < 3 else 'no difference from day to day'
-    return (f'better on {daily["days_better"]} of {daily["days"]} days, '
+    return (tally(daily['days_better'], daily['days'], daily['days_tied']) + ', '
             + ('steady in the past' if daily['t'] >= 2 else 'behind on an average day' if daily['t'] <= 0 else 'could easily be luck'))
 
 
@@ -669,7 +674,8 @@ def compare(first, second, asset=None):
                 'width_pct': statistics.fmean(100 * (p[key][1] - p[key][0]) / p['anchor'] for p in points)}
     a, b = side('a'), side('b')
     return {'n': n, 'assets': shared, 'a': a, 'b': b, 'a_better_pct': 100 * (1 - a['score'] / b['score']),
-            'days': len(days), 'a_better_days': sum(x < y for x, y in days.values()),
+            'days': len(days), 'a_better_days': sum(x < y and not math.isclose(x, y) for x, y in days.values()),
+            'tied_days': sum(math.isclose(x, y) for x, y in days.values()),
             't': t_stat([100 * (1 - x / y) for x, y in days.values() if y > 0]),
             'only_a_missed': sum(bool(p['a_miss']) and not p['b_miss'] for p in points),
             'only_b_missed': sum(bool(p['b_miss']) and not p['a_miss'] for p in points), 'points': points}

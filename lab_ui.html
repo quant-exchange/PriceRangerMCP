@@ -281,8 +281,10 @@ const CALL={collecting:'Too early',proven:'Ahead, but a check failed',early:'Ahe
 const EDGE={forecast:'FORECAST EDGE',trading:'TRADING EDGE'};
 const edgeOf=t=>{const e=t&&(t.strategy||t).edge;return e?.earned?e:null};
 const edgeBadge=e=>{const b=make('span',EDGE[e.kind],'edge');b.title='Earned on forecasts sealed before the outcome. It can fade.';return b};
+// Days a model kept the band are ties, not losses.
+const tally=(won,days,tied)=>tied?`won ${won}, lost ${days-won-tied}, tied ${tied} days`:`won ${won} of ${days} days`;
 const pastDays=d=>d.t==null?(d.days<3?`Only ${d.days} day${d.days===1?'':'s'}: too few to judge.`:'No difference from day to day.')
- :`Better on ${d.days_better} of ${d.days} days. ${d.t>=2?'Steady in the past.':d.t<=0?'Behind on an average day.':'That could easily be luck.'}`;
+ :`${d.days_tied?tally(d.days_better,d.days,d.days_tied).replace('won','Won'):`Better on ${d.days_better} of ${d.days} days`}. ${d.t>=2?'Steady in the past.':d.t<=0?'Behind on an average day.':'That could easily be luck.'}`;
 const GOAL={running:'in progress',passed:'PASSED',failed:'MISSED',expired:'RAN OUT OF TIME'};
 const ago=stamp=>{const m=Math.max(0,(Date.now()-Date.parse(stamp))/60000);return m<90?`${Math.round(m)} min ago`:m<2880?`${Math.round(m/60)} hours ago`:`${Math.round(m/1440)} days ago`};
 const testOf=track=>day?.tests.find(t=>t.track===track);
@@ -319,8 +321,8 @@ function renderToday(){
  }));
  const wait=$('today-waiting'),rest=wait.querySelector('div');empty(rest);wait.hidden=!waiting.length;
  wait.querySelector('summary').textContent=`Passed a replay, never tested forward (${waiting.length})`;
- table(rest,['Score','Model','Asset','Days won','Inside range','Forecasts'],waiting.map(w=>[`${skill(w.vs_band_pct)} vs ${w.band||'baseline'}`,
-   linkTo(w.title,()=>openTrack(w,'replay')),`${w.asset}${w.assets>1?` +${w.assets-1}`:''} ${w.horizon}H`,`${w.daily.days_better} of ${w.daily.days}`,pct(w.coverage_pct),w.n]));
+ table(rest,['Score','Model','Asset','By day','Inside range','Forecasts'],waiting.map(w=>[`${skill(w.vs_band_pct)} vs ${w.band||'baseline'}`,
+   linkTo(w.title,()=>openTrack(w,'replay')),`${w.asset}${w.assets>1?` +${w.assets-1}`:''} ${w.horizon}H`,tally(w.daily.days_better,w.daily.days,w.daily.days_tied),pct(w.coverage_pct),w.n]));
 }
 $('today-more').onclick=()=>{showAll=!showAll;renderToday()};
 function renderTest(track){
@@ -378,7 +380,7 @@ async function renderCompare(){
    if(turn!==compared)return;
    empty(box);
    const name=id=>{const r=workspace.runs.find(r=>r.id===id);return r.note||r.model},plot=make('div'),wrap=make('div',null,'tablewrap replay-comparison');
-   box.append(make('p',`${c.a_better_pct===0?'The two models tie':`${c.a_better_pct>0?'This model':'The other model'} scores better`} on the ${c.n} hours they share. This model was better on ${c.a_better_days} of ${c.days} days.${c.t!=null&&Math.abs(c.t)<2?' A gap this uneven could easily be luck.':''}`,'verdict-banner'),plot);
+   box.append(make('p',`${c.a_better_pct===0?'The two models tie':`${c.a_better_pct>0?'This model':'The other model'} scores better`} on the ${c.n} hours they share. This model ${c.tied_days?tally(c.a_better_days,c.days,c.tied_days):`was better on ${c.a_better_days} of ${c.days} days`}.${c.t!=null&&Math.abs(c.t)<2?' A gap this uneven could easily be luck.':''}`,'verdict-banner'),plot);
    chart(plot,c.points.map(p=>({target:p.target,published:p.b,candidate:p.a,close:p.close,miss:p.a_miss})),false,false);
    const legend=make('div',null,'legend');legend.append(make('span','■ This model','blue'),make('span','■ Other model','ember'),make('span','━ Actual close'),make('span','● This model missed','red'));
    const rows=[['Score (lower wins)',c.a.score.toFixed(3),c.b.score.toFixed(3)],['Closes inside',pct(c.a.coverage_pct),pct(c.b.coverage_pct)],
@@ -638,7 +640,7 @@ function renderEval(asset,h){
    const row=make('div',null,'attempt-row');
    row.dataset.search=[r.model,r.note,r.track,r.model_sha256,r.band||'baseline',badge.textContent].join(' ').toLowerCase();
    b.title=`${r.note||r.model} · ${r.track}`;
-   b.append(badge,make('strong',r.note||r.model),make('span',`${s.pass?'REPLAY PASS':'MISS'} · ${skill(s.vs_band_pct)} · won ${s.daily.days_better} of ${s.daily.days} days`,'result '+(s.pass?'blue':'ember')));
+   b.append(badge,make('strong',r.note||r.model),make('span',`${s.pass?'REPLAY PASS':'MISS'} · ${skill(s.vs_band_pct)} · ${tally(s.daily.days_better,s.daily.days,s.daily.days_tied)}`,'result '+(s.pass?'blue':'ember')));
    const earned=edgeOf(state.tracks?.[r.track]);if(earned)b.append(edgeBadge(earned));
    b.append(make('small',`${r.band||'Baseline'} · ${r.track_status==='archived'?'Sealing paused':sealed.has(r.track)?'Has seals':'Replay only'} · ${r.model_sha256.slice(0,7)}`));
    b.onclick=()=>{selected=r.id;follow=false;manualTrack=false;notesPick='';renderEval(asset,h);renderClock(asset,h);renderNotes(asset,h);renderPlanner(asset,h);renderLoop(asset,h);
@@ -681,7 +683,7 @@ function renderEval(asset,h){
   make('small','Each order trades from the first bar that opens after its anchor bar closes, as a forward seal does, and settles on hourly highs and lows after costs.'));
   const c=r.costs&&r.costs[asset];if(c)$('strategy').append(make('small',' '+costLine(c)))}
  const strat=Object.values(r.assets).some(v=>v.summary.strategy);
- table($('allassets'),['Asset','Rows','vs band','Coverage','Days won','Replay gate',...(strat?['Fills','Net / trade']:[])],[...Object.entries(r.assets).map(([k,v])=>[k,v.summary]),['Pooled',r.summary]].map(([k,v])=>[k,v.n,skill(v.vs_band_pct),pct(v.coverage_pct),`${v.daily.days_better} of ${v.daily.days}`,v.pass?'REPLAY PASS':'MISS',
+ table($('allassets'),['Asset','Rows','vs band','Coverage','By day','Replay gate',...(strat?['Fills','Net / trade']:[])],[...Object.entries(r.assets).map(([k,v])=>[k,v.summary]),['Pooled',r.summary]].map(([k,v])=>[k,v.n,skill(v.vs_band_pct),pct(v.coverage_pct),tally(v.daily.days_better,v.daily.days,v.daily.days_tied),v.pass?'REPLAY PASS':'MISS',
   ...(strat?[v.strategy?String(v.strategy.filled):'—',v.strategy?bps(v.strategy.mean_net_bps):'—']:[])]));
  table($('diagnostics'),['Bucket','n','Above','Below','Coverage','vs band'],Object.entries(diagnostics).map(([k,v])=>[k,v.n,v.above,v.below,pct(v.coverage_pct),skill(v.vs_band_pct)]));
  const misses=series.filter(p=>p.miss);if(misses.length)table($('diagnostics'),['Breach (UTC)','Side','Realized close'],misses.map(p=>[p.target,p.miss,price(p.close)]));
@@ -815,7 +817,7 @@ function renderClock(asset,h){
   box.append(edgeCard(t));
   proof.append(make('strong',`Whole track · ${t.assets} asset${t.assets===1?'':'s'} · ${t.graded} graded · vs band ${skill(t.vs_band_pct)} · coverage ${pct(t.coverage_pct)}`,ready?'mint':null));
   proof.append(make('p',t.t==null?`${t.days} settled day${t.days===1?'':'s'} so far. The day-level test needs at least 3.`
-   :`Better than the ${bandOf(t)} on ${t.days_better} of ${t.days} UTC days · mean ${skill(t.mean_daily_pct)} a day · day-level t = ${t.t.toFixed(2)}. ${VERDICT[t.verdict]||''}`,'muted'));
+   :`Better than the ${bandOf(t)} on ${t.days_better} of ${t.days} UTC days${t.days_tied?` (tied on ${t.days_tied})`:''} · mean ${skill(t.mean_daily_pct)} a day · day-level t = ${t.t.toFixed(2)}. ${VERDICT[t.verdict]||''}`,'muted'));
   if(t.strategy)proof.append(strategyProof(t.strategy,'Strategy, sealed forward'));
   proof.append(make('small',`Each day counts once, so a burst of hours cannot pass for many wins. ${att.count} attempt${att.count===1?'':'s'} in this workspace (every eval run, plus forward tracks of models never evaluated), so a track needs t ≥ ${att.bar_t.toFixed(2)} at 10 days, or ${att.bar_t_28.toFixed(2)} at 28: a 5% chance of luck split across the attempts. Looking every day still helps luck, so a finish line set first is stronger.`));
   left.append(proof)}
