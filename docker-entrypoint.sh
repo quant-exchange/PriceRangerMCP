@@ -40,6 +40,10 @@ PriceRanger Model Lab: commands
   demo --qiskit         Local Qiskit circuit and hybrid forecasts vs recent volatility, 1H and 4H
   serve                 Your member workspace dashboard (lab_runs/ and forward_ledger/ in /workspace).
   connect               Check your token against the REST API and MCP.
+  today | brief         What needs you, and a memory for your next AI chat (Markdown to paste)
+  goal set|list         Fix what counts as a pass before a forward test shows results
+  compare | review      Two replays on the same hours; a prompt asking another AI to break a model
+  backup | restore      One checked zip of your workspace and models, and how to unpack it
   eval | forward | settle | proof | notes | note | manage
                         The Lab CLI, e.g.  eval --model lab_quantile.py --assets BTC --horizon 4 --end YYYY-MM-DD
   timer ...             starter_forward_timer.py (standalone sealed forward clock)
@@ -69,7 +73,7 @@ case "$command" in
         exec python priceranger_lab.py serve --demo --bind 0.0.0.0 --port 8765 "$@" ;;
     serve)
         exec python priceranger_lab.py serve --bind 0.0.0.0 --port 8765 "$@" ;;
-    connect|eval|forward|settle|proof|notes|note|manage|exec|alpaca)
+    connect|eval|forward|settle|proof|notes|note|manage|exec|alpaca|today|brief|goal|compare|review|backup|restore)
         exec python priceranger_lab.py "$command" "$@" ;;
     timer)
         exec python starter_forward_timer.py "$@" ;;

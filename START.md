@@ -71,6 +71,10 @@ It prints a private URL and opens a browser. Then explain what they are looking 
 - **The attempt count.** Every experiment is counted, because twenty attempts will produce one that
   looks good by luck.
 
+- **What needs you.** Show the **Today** panel, then **Copy AI brief**. Explain that pasting it into a new
+  chat tells the assistant what already failed.
+- **The finish line.** Under **Forward test**, show how a pass is defined before the results arrive.
+
 Say plainly: *this is synthetic data, so nothing here is a market result.* Stop the server with
 Ctrl+C when they are done looking.
 

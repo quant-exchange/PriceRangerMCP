@@ -413,6 +413,48 @@ def pending(ledger_dir: Path, key: str, asset: str) -> bool:
     return False
 
 
+HEARTBEATS = '.heartbeats'
+
+
+def heartbeats(ledger_dir: Path) -> dict:
+    """Each forward test's last sign of life. Unreadable files are ignored: they only inform a status label."""
+    out = {}
+    for path in sorted((ledger_dir / HEARTBEATS).glob('*.json')):
+        try:
+            beat = json.loads(path.read_text(encoding='utf-8'))
+            datetime.fromisoformat(beat['at'])
+            if beat['track'] == path.stem:
+                out[path.stem] = beat
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return out
+
+
+def heartbeat(ledger_dir: Path, key: str, watch: bool, interval_minutes: int, assets: dict | None = None,
+              ended: str | None = None) -> None:
+    """Record that a forward runner is alive, or why it ended, so a stopped test can be told from a closed market.
+    Never raises: a status file must not stop a forecast from being sealed."""
+    try:
+        previous, now = heartbeats(ledger_dir).get(key, {}), utc_now().isoformat()
+        beat = {'track': key, 'at': now, 'watch': bool(watch), 'interval_minutes': int(interval_minutes),
+                'assets': {**previous.get('assets', {}), **(assets or {})},
+                'ended': {'at': now, 'reason': ended[:300]} if ended else None}
+        path = ledger_dir / HEARTBEATS / f'{key}.json'
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        tmp = path.with_name(f'.{key}.{os.getpid()}.tmp')
+        tmp.write_text(json.dumps(beat), encoding='utf-8')
+        os.replace(tmp, path)
+    except (OSError, ValueError, TypeError, AttributeError) as err:
+        print(f'  heartbeat not saved: {err}')
+
+
+STOPPED_BY_YOU = 'You stopped it.'
+
+
+def ending(err: BaseException) -> str:
+    return STOPPED_BY_YOU if isinstance(err, KeyboardInterrupt) else f'{type(err).__name__}: {err}'
+
+
 def as_of_payload(payload: dict, cutoff: str, decided_at: str | None = None) -> dict:
     """What a model may see for the anchor bar that opens at `cutoff` (a UTC bar-start string): receipt rows whose
     target is earlier, and close and OHLCV bars that opened earlier. `eval` and both forward runners hand a model this
@@ -660,13 +702,15 @@ def print_scorecard(ledger_dir: Path, model_name: str, assets: list[str], horizo
               + '. Overlapping orders are all listed here; the Model Lab grades non-overlapping ones by day.')
 
 
-def run_cycle(args, model_name: str, model_mod, assets: list[str], token: str) -> None:
-    h = int(args.horizon)
+def run_cycle(args, model_name: str, model_mod, assets: list[str], token: str) -> dict:
+    """One tick over every asset. Returns what happened to each, for the heartbeat."""
+    h, seen = int(args.horizon), {}
     key = ledger_key(model_name, h)
     print(f"\n[{utc_now().strftime('%Y-%m-%d %H:%M:%S UTC')}] Running {h}h forward-clock tick for {', '.join(assets)}")
     for sym in assets:
         status = track_status(args.ledger_dir, key)
         if status != 'active':
+            seen[sym] = {'status': status, 'at': utc_now().isoformat()}
             print(f'  {sym}: {key} is {status}; no new seals')
             if pending(args.ledger_dir, key, sym):
                 rows = fetch_receipts(sym, token, base_url=args.api_url, horizon=h)
@@ -677,18 +721,21 @@ def run_cycle(args, model_name: str, model_mod, assets: list[str], token: str) -
         live = (fetch_live_band(sym, token, band, horizon=h, base_url=args.api_url) if band
                 else fetch_live_horizon_mcp(sym, token, horizon=h, mcp_url=args.mcp_url))
         if live is None:
+            status = 'no_live_band'
             print(f'  {sym}: live +{h}h band unavailable (outside session hours or near close)')
         else:
             status, path = issue_sealed_forecast(args.ledger_dir, model_name, model_mod, sym, receipts, live, horizon=h,
                                                  fee_bps=getattr(args, 'fee_bps', None))
             target_s = live['target_utc'].strftime('%Y-%m-%d %H:00Z')
             print(f'  {sym} {target_s} (+{h}h): {status}' + (f' ({path.name})' if path else ''))
+        seen[sym] = {'status': status, 'class': receipts.get('asset_class'), 'at': utc_now().isoformat()}
         # Settled closes do not depend on the band, and a library band has no row for a target it did not seal.
         settled_rows = fetch_receipts(sym, token, base_url=args.api_url, horizon=h) if band else receipts
         newly = settle_ledger(args.ledger_dir, model_name, sym, settled_rows, horizon=h)
         if newly:
             print(f'  {sym}: settled {newly} sealed +{h}h forecast(s)')
     print_scorecard(args.ledger_dir, model_name, assets, horizon=h)
+    return seen
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -714,14 +761,20 @@ def main(argv: list[str] | None = None) -> int:
         model_name = f'{model_name}@{args.band}'
     assets = [a.strip().upper() for a in args.assets.split(',') if a.strip()]
 
-    while True:
-        run_cycle(args, model_name, model_mod, assets, token)
-        key = ledger_key(model_name, args.horizon)
-        if not args.watch or (track_status(args.ledger_dir, key) == 'deleted'
-                              and not any(pending(args.ledger_dir, key, sym) for sym in assets)):
-            break
-        print(f'\nSleeping {args.interval_minutes} min until next check (Ctrl+C to stop)...')
-        time.sleep(max(60, args.interval_minutes * 60))
+    key, interval = ledger_key(model_name, args.horizon), max(1, args.interval_minutes)
+    try:
+        while True:
+            heartbeat(args.ledger_dir, key, args.watch, interval)
+            seen = run_cycle(args, model_name, model_mod, assets, token)
+            heartbeat(args.ledger_dir, key, args.watch, interval, seen)
+            if not args.watch or (track_status(args.ledger_dir, key) == 'deleted'
+                                  and not any(pending(args.ledger_dir, key, sym) for sym in assets)):
+                break
+            print(f'\nSleeping {args.interval_minutes} min until next check (Ctrl+C to stop)...')
+            time.sleep(max(60, args.interval_minutes * 60))
+    except BaseException as err:
+        heartbeat(args.ledger_dir, key, args.watch, interval, ended=ending(err))
+        raise
     return 0
 
 
