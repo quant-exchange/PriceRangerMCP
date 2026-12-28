@@ -83,8 +83,41 @@ class HealthTests(unittest.TestCase):
             self.assertEqual(saved['assets']['BTC']['status'], 'sealed')
 
 
+class EdgeTests(unittest.TestCase):
+    FORECAST = {'days': 29, 't': 4.2, 'bar_t': 3.6}
+    TRADES = {**FORECAST, 'mean_net_bps': 12.0, 'mean_gross_bps': 40.0, 'exposure_bps': 5.0}
+
+    def earned(self, kind='forecast', coverage=90.0, goal=None, demo=False, **changes):
+        proof = (self.FORECAST if kind == 'forecast' else self.TRADES) | changes
+        return ws.edge(kind, proof, coverage, goal and {'state': goal, 'measure': 'forecast'}, demo)['earned']
+
+    def test_only_a_complete_forward_record_earns_the_badge(self):
+        self.assertTrue(self.earned())
+        self.assertTrue(self.earned('trading'))
+        for wrong in ({'days': 9}, {'t': None}, {'t': 3.5}, {'coverage': 80.0}, {'coverage': 97.0}, {'coverage': None},
+                      {'goal': 'failed'}, {'goal': 'expired'}, {'demo': True}):
+            self.assertFalse(self.earned(**wrong), wrong)
+        for wrong in ({'mean_net_bps': -1.0}, {'mean_net_bps': None, 'mean_gross_bps': None, 'exposure_bps': None},
+                      {'exposure_bps': 41.0}):      # a fixed holding would have made as much
+            self.assertFalse(self.earned('trading', **wrong), wrong)
+
+    def test_later_attempts_cannot_undo_a_passed_finish_line_but_a_lost_lead_can(self):
+        self.assertTrue(self.earned(t=3.0, goal='passed'))
+        self.assertFalse(self.earned(t=1.0, goal='passed'))
+        self.assertFalse(self.earned(t=3.0, goal='running'))
+
+    def test_a_replay_says_how_many_days_it_won_even_when_saved_before_the_lab_kept_that(self):
+        def rows(scores):
+            return [{'target': f'2026-01-{i + 1:02d} 0{h}:00:00', 'band_is': 1.0, 'model_is': s} for i, s in enumerate(scores) for h in (1, 2)]
+        lucky = {'summary': {}, 'assets': {'X': {'summary': {}, 'series': rows([1.02] * 8 + [.3, .5])}}}
+        lab.add_daily(lucky)
+        self.assertEqual((lucky['summary']['daily']['days_better'], lucky['summary']['daily']['days']), (2, 10))
+        self.assertIn('2 of 10 days, could easily be luck', ws.past_days(lucky['summary']['daily']))
+        self.assertEqual(lucky['assets']['X']['summary']['daily'], lucky['summary']['daily'])
+
+
 class GoalTests(unittest.TestCase):
-    BAR = {'count': 5, 'bar_t': 2.0}
+    BAR = {'count': 5}
 
     def pairs(self, start, days, model=0.8, inside=1):
         out = []
@@ -137,6 +170,7 @@ class GoalTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'locked'):
                 ws.set_goal(ledger, 'm-1', self.BAR, 10, now=utc(2026, 1, 5))
             self.assertEqual(ws.goals(ledger)['m-1']['days'], 20)
+            self.assertAlmostEqual(ws.goals(ledger)['m-1']['bar_t'], ws.attempt_bar(5, 20))
             for bad in ({'days': 9}, {'days': True}, {'improvement': -1}, {'improvement': float('nan')}, {'measure': 'vibes'}):
                 with self.assertRaises(ValueError):
                     ws.set_goal(ledger, 'other', self.BAR, **bad)
@@ -177,6 +211,8 @@ class DemoWorkspaceTests(unittest.TestCase):
         self.assertIn('ange too narrow', brief)
         self.assertIn('Hypothesis: overnight ranges are too wide', brief)
         self.assertIn('never tested forward', brief)
+        self.assertIn('REPLAY PASS (edge unknown)', brief)
+        self.assertFalse(any(t['edge'] and t['edge']['earned'] for t in ws.today(self.state, self.args.ledger_dir, self.args.runs_dir)['tests']))
         review = self.run_cli('review', '--run', miss['id'])
         self.assertIn(miss['model_sha256'][:12], review)
         full = lab.load_state(self.args)

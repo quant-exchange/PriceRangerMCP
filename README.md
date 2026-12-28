@@ -258,11 +258,28 @@ graded), [`lab_quantile.md`](lab_quantile.md) (regime quantiles) and [`lab_trend
   In a new model, set `MODEL_FAMILY = "tree"` at module level to declare the family explicitly.
   Choices: `tree`, `neural`, `quantum` (simulation), `quantum_hybrid`, `ml`, `statistical`,
   `rules`, `ensemble`, `custom`. Like any edit to a model file, this starts a new model hash.
-- **Two Rules to Earn a `PASS`:**
+- **Two rules to earn a `REPLAY PASS`** ([a pass is not an edge](#pass-is-not-an-edge)):
   1. **Lower Winkler 90% Interval Score (`vs band > 0%`):** rewards tight bands, heavily penalizes
      misses (crimson dots on the chart).
   2. **Realized Coverage inside `88%–92%`:** a narrow band that misses 20% of the time is marked
      **`MISS`**, preventing fake "wins."
+
+#### PASS is not an edge
+
+A replay can only say a model fit the past. Nobody knows whether it has an edge until its forecasts are sealed
+before the outcome and then graded. The Lab keeps the two apart:
+
+| You see | What it means |
+|---|---|
+| **REPLAY PASS · Edge unknown** | It beat the benchmark on past data. Worth a forward test, nothing more. |
+| **Better on 14 of 30 days. That could easily be luck.** | A few good days made the score. Shown beside every replay. |
+| **NO EDGE YET** | A forward test is running. The checklist shows what is still missing. |
+| **FORECAST EDGE** | Sealed forecasts beat the benchmark for 10+ days, too steadily for luck given every attempt you made, with 88–92% of closes inside. Better ranges, not a profit. |
+| **TRADING EDGE** | Sealed orders made money after costs for 10+ days, too steadily for luck, and by more than the market's own move explains. Fills are simulated. |
+
+A short test needs a higher bar: after 41 attempts, t ≥ 4.16 at 10 days but 3.34 at 28. A missed finish line blocks the
+badge, and a model that fades loses it. Checking every day still gives luck more chances, so the strongest
+evidence is a finish line you set before the test. Demo data can never earn a badge.
 
 ---
 
@@ -348,7 +365,7 @@ Once a model clears historical replay, put it on the **Local SHA-256 Forward Clo
 - After the bar settles, `settle` (or `forward`) grades the sealed prediction against the actual
   settled close and verifies every hash automatically: no edits, no backdating, no hindsight.
 - Each track gets a **day-level proof**: every UTC day counts once, and the bar it must clear rises
-  with the number of attempts in your workspace (every `eval` run counts), so trying 40 models
+  with the number of attempts in your workspace (every `eval` run counts) and is higher for short tests, so trying 40 models
   until one passes is not mistaken for an edge. `python priceranger_lab.py proof` prints it.
 
 ---
@@ -446,9 +463,9 @@ on its intervals. Select a step to jump to its evidence. Account reporting is op
 |---|---|---|
 | **1 · Connect** | REST and MCP both answer for your token (the demo uses simulated data) | `connect` |
 | **2 · Build** | The model behind the track has at least one `eval` attempt | `eval --model your_model.py ...` |
-| **3 · Replay** | Selected replay (or the latest matching one for another track): `PASS`/`MISS` for a band, net per trade for a trade model | `eval` |
+| **3 · Replay** | Selected replay (or the latest matching one for another track): `REPLAY PASS`/`MISS` for a band, net per trade for a trade model. Never proof of an edge | `eval` |
 | **4 · Seal** | Forecasts (and orders) are sealed in `forward_ledger/<track>/` before their deadline | `forward --watch` |
-| **5 · Prove** | Sealed issues have settled and are graded by UTC day against the attempt-adjusted bar | The clock settles each seal |
+| **5 · Prove** | Sealed issues have settled and are graded by UTC day. Turns green only with an [edge badge](#pass-is-not-an-edge) | The clock settles each seal |
 | **6 · Accounts** | An account order names one of the track's seals (`client_order_id` `pr-<seal>-entry`, or `seal` in a report) | Your bot, then `alpaca --bot NAME` or `exec ingest` |
 
 When all six have evidence, the strip reads as one line from seal to account: how many were sealed, settled and

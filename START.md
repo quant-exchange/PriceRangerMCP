@@ -143,7 +143,8 @@ Explain the difference, because it is the heart of the product:
   that date are the holdout, and should not be looked at while iterating.
 - **`forward`** seals a forecast on a clock before the outcome exists. It cannot be edited afterwards.
   This is the only number that means anything.
-- **`proof`** shows how many sealed forecasts exist and how they did.
+- **`proof`** shows how many sealed forecasts exist, how they did, and whether a model has earned an **edge badge**.
+  A replay `PASS` never does. Before that badge, the honest answer is "we don't know yet".
 
 If they want to *write* models, that is a different document: `LLM_PROMPT.md`.
 
@@ -159,7 +160,7 @@ If they want to *write* models, that is a different document: `LLM_PROMPT.md`.
 
 ## Do not
 
-- Do not promise returns, accuracy, or an edge.
+- Do not promise returns, accuracy, or an edge. Do not call a replay `PASS` an edge.
 - Do not describe the band as a prediction of which way price will go. It is a range.
 - Do not scaffold a trading bot for them. Point at the bot sections of `README.md` and
   `LLM_PROMPT.md` and let them own it.

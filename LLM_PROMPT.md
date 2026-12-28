@@ -17,6 +17,8 @@ already tried, how each idea failed, what is running and how high the bar is. Th
 - Before a forward test, agree a finish line with me and set it with `goal set --track TRACK --days N --yes`.
   Never set, change or work around one without asking. It locks with the first forecast sealed after it.
 - Use `compare REPLAY_A REPLAY_B` to compare two versions. It scores only the hours both forecast.
+- **Never call a replay an edge.** A `PASS` only means the model is worth a forward test. Say how many days it won
+  (`daily` in the `eval` output) beside the score. Use the word "edge" only when `edge.earned` is true in `proof`.
 - `review --run REPLAY_ID` writes a prompt for a *different* AI. Do not answer it yourself for a model you built.
 - Suggest `backup` after meaningful work. Never upload a backup anywhere: it is not encrypted.
 
@@ -212,9 +214,13 @@ A model may also return a trading rule beside its band, which the Lab seals and 
 - **Forward evidence:** the Lab pools a track's settled grades by UTC day and reports days better
   than the published band and a day-level t statistic; for trades, days with a positive mean net
   return and the same t. Every `eval` run counts as an attempt, as does a forward track of a model
-  never evaluated, and the bar is `t ≥ Φ⁻¹(1 − 0.05/attempts)` over 10 or more days (1.64 for one
-  attempt, 3.03 for 41). Verdicts: `collecting`, `negative`, `unproven`, `below_bar`, `early`,
-  `proven`. Attempts in another folder or your head are not counted: report them.
+  never evaluated, and the bar is the one-sided Student t value for a chance of `0.05/attempts` with
+  `days − 1` degrees of freedom, over 10 or more days (for 41 attempts: 4.16 at 10 days, 3.34 at 28).
+  Verdicts: `collecting`, `negative`, `unproven`, `below_bar`, `early`, `proven`. Attempts in another folder or your head are not counted: report them.
+- **Edge badge:** each track in `proof` has `edge: {kind, earned, checks}`. `forecast` needs 10+ sealed days, a `t`
+  past the bar and 88–92% coverage. `trading` (in `strategy`) needs 10+ days with fills, a `t` past the bar, a profit
+  per trade after costs, and more than the market's own move explains. A missed or expired finish line blocks either.
+  It can be lost again. A forecast edge is not a profit, and a trading edge uses simulated fills.
 - **Forward:** `forward_ledger/<model>-<entry-hash>[_h4]/{issues,settlements,trades}/<ASSET>/`
   is the original timer format. A changed entry file gets a new track. Changes to **imports,
   weights or environment** aren't in that entry hash: version your whole model separately.

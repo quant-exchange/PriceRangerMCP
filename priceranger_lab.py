@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import bisect
+import functools
 import hashlib
 import json
 import math
@@ -491,16 +492,27 @@ def backfill_split(run):
         strategy.update({k: v for k, v in trade_summary(pooled).items() if k in GROSS_SPLIT})
 
 
-def attempt_bar(count):
-    """The t a result needs after `count` attempts: one-sided 5% split across them (Bonferroni)."""
-    return statistics.NormalDist().inv_cdf(1 - 0.05 / max(1, count))
+def add_daily(run):
+    """How evenly a replay's lead was spread: days won against the band, per asset and pooled. A run saved before the
+    Lab kept this gets it from its own rows when it is loaded, without another `eval`. Never forward evidence."""
+    pooled = defaultdict(lambda: [0.0, 0.0])
+    if 'daily' in run['summary']:
+        return
+    for asset in run['assets'].values():
+        days = defaultdict(lambda: [0.0, 0.0])
+        for r in asset['series']:
+            for day in (days[r['target'][:10]], pooled[r['target'][:10]]):
+                day[0] += r['band_is']
+                day[1] += r['model_is']
+        asset['summary']['daily'] = day_proof(days)
+    run['summary']['daily'] = day_proof(pooled)
 
 
 def verdict(t, days, bar):
     if t is None:
         return 'collecting'
     if t >= bar:
-        return 'proven' if days >= 10 else 'early'
+        return 'proven' if days >= workspace.EDGE_DAYS else 'early'
     return 'below_bar' if t >= 2 else 'unproven' if t > 0 else 'negative'
 
 
@@ -589,6 +601,7 @@ def save_run(args, model, digest, payloads, end, source, measured=None):
            **({'costs': costs} if measured is not None else {}),
            # Graded against this library band instead of the published baseline.
            **({'band': args.band} if getattr(args, 'band', None) else {})}
+    add_daily(run)
     # A concurrent retirement must not let an evaluation revive the track.
     ledger = getattr(args, 'ledger_dir', args.runs_dir.parent / 'forward_ledger')
     with timer.lifecycle_lock(ledger):
@@ -612,7 +625,8 @@ def eval_live(args):
     run = save_run(args, model, digest, payloads, end, 'REST development replay', measured)
     # Scores only: the per-row series and diagnostics are in lab_runs/history.jsonl and the Lab.
     print(json.dumps({k: v for k, v in run.items() if k != 'assets'} | {
-        'by_asset': {k: v['summary'] for k, v in run['assets'].items()}
+        'by_asset': {k: v['summary'] for k, v in run['assets'].items()},
+        'edge': 'unknown', 'reminder': workspace.NOT_AN_EDGE,
     }, allow_nan=False))
 
 
@@ -781,7 +795,7 @@ def day_proof(days):
 
     Each UTC day is one observation (its percentage improvement in summed interval score), so a burst of hours on
     one day cannot pass for many independent wins. A rule of thumb, not a guarantee: t >= 2 over >= 10 days.
-    It cannot know how many other models were tried before this one.
+    `workspace.attempt_bar` raises that for every other model tried before this one.
     """
     diffs = [100 * (1 - model / band) for band, model in days.values() if band > 0]
     out = {'days': len(diffs), 'days_better': sum(d > 0 for d in diffs),
@@ -813,6 +827,7 @@ def snapshot(runs, ledger, files, demo=False, executions=None):
                                 state['events'].append(run)
                             else:
                                 backfill_split(run)
+                                add_daily(run)
                                 run['track'] = run_track(run)
                                 run['status'] = lifecycle['runs'].get(run['id'], 'active')
                                 run['track_status'] = lifecycle['tracks'].get(run['track'], 'active')
@@ -913,24 +928,31 @@ def snapshot(runs, ledger, files, demo=False, executions=None):
                       for track, goal in finish.items()}
     tried = {f"{r['model']}-{r['model_sha256'][:12]}" for r in state['runs'] if 'model_sha256' in r}
     count = len(state['runs']) + len({re.sub(r'_h\d+$', '', ns) for ns in pooled} - tried)
-    bar = attempt_bar(count)
-    state['attempts'] = {'count': count, 'bar_t': bar}
+    bar = functools.lru_cache(maxsize=None)(lambda days: workspace.attempt_bar(count, days))
+    state['attempts'] = {'count': count, 'bar_t': bar(workspace.EDGE_DAYS), 'bar_t_28': bar(28)}
     for namespace, track in pooled.items():
         graded, band = track['graded'], sum(s['band_score'] for s in track['graded'])
         proof = day_proof(track['days'])
+        proof['bar_t'] = bar(max(proof['days'], workspace.EDGE_DAYS))
+        coverage = 100 * statistics.fmean(s['model_covered'] for s in graded) if graded else None
+        goal = workspace.judge(state['goals'].get(namespace), timer.utc_now(), demo)
         state['tracks'][namespace] = {
             'status': lifecycle['tracks'].get(namespace, 'active'),
             'assets': track['assets'], 'graded': len(graded),
             'vs_band_pct': 100 * (1 - sum(s['model_score'] for s in graded) / band) if band else None,
-            'coverage_pct': 100 * statistics.fmean(s['model_covered'] for s in graded) if graded else None,
-            **proof, 'verdict': verdict(proof['t'], proof['days'], bar), **track['against']}
+            'coverage_pct': coverage, **proof, 'verdict': verdict(proof['t'], proof['days'], proof['bar_t']),
+            'last_day': max(track['days'], default=None),
+            'edge': workspace.edge('forecast', proof, coverage, goal, demo), **track['against']}
         if track['orders']:
             strategy = trade_summary(track['trades'], pending=track['unsettled'])
-            strategy['verdict'] = verdict(strategy['t'], strategy['days'], bar)
+            strategy['bar_t'] = bar(max(strategy['days'], workspace.EDGE_DAYS))
+            strategy['verdict'] = verdict(strategy['t'], strategy['days'], strategy['bar_t'])
+            strategy['edge'] = workspace.edge('trading', strategy, goal=goal, demo=demo)
             state['tracks'][namespace]['strategy'] = strategy
     if executions:
         # What paper and live bots reported, joined to the seals above: replay -> sealed clock -> account.
-        state['executions'] = lab_execution.reconcile(executions, seals, pnl_proof, lambda t, days: verdict(t, days, bar))
+        state['executions'] = lab_execution.reconcile(
+            executions, seals, pnl_proof, lambda t, days: verdict(t, days, bar(max(days, workspace.EDGE_DAYS))))
         state['errors'].extend(state['executions']['errors'])
     return state
 
@@ -991,18 +1013,19 @@ class Feed:
         self.revision, self.files, self.body = 0, None, json.dumps({'loading': 'Verifying sealed files'}).encode()
         self.changed = threading.Condition()
         self.light = None    # the state without per-row series, for Today and the text written for an AI
-        self.marks, self.swept = None, 0.0
+        self.marks, self.swept, self.date = None, 0.0, None
 
     def refresh(self, full=True):
         marks, started = fingerprint(self.runs, self.ledger, self.executions), time.monotonic()
         if not full and marks == self.marks and started - self.swept < self.FULL_SWEEP_SECONDS:
             return
         files = inventory(self.runs, self.ledger, self.executions)
-        if files != self.files:
+        today = timer.utc_now().date()    # a finish line can run out without any file changing
+        if (files, today) != (self.files, self.date):
             state = snapshot(self.runs, self.ledger, files, self.demo, self.executions)
             state = dashboard_state(state)
             body = json.dumps(state, allow_nan=False).encode()
-            self.light, self.files = workspace.slim(state), files
+            self.light, self.files, self.date = workspace.slim(state), files, today
             if self.body != body:
                 with self.changed:
                     self.body = body
@@ -1258,7 +1281,7 @@ def seed_demo(args):
             # Reserve the third-last target so even the standard demo's order has time to settle.
             name = f'{model.__name__}-{digest[:12]}'
             if not quantum:
-                workspace.set_goal(args.ledger_dir, timer.ledger_key(name, h), {'count': 4, 'bar_t': attempt_bar(4)}, days=10,
+                workspace.set_goal(args.ledger_dir, timer.ledger_key(name, h), {'count': 4}, days=10,
                                    measure='trades', now=timer.parse_utc(a))
             timer.issue_sealed_forecast(args.ledger_dir, name, model, 'SIM', past,
                                         {'target_utc': timer.parse_utc(t), 'anchor': price, 'band_lo': low, 'band_hi': high},
@@ -1334,8 +1357,8 @@ def goal(args, track, days, improvement, measure, confirm=False):
         raise ValueError('Unknown track in this workspace. Run eval on the model first, or use manage list')
     attempts = load_state(args)['attempts']
     if not confirm:
-        return {'track': track, 'days': days, 'min_improvement': improvement, 'measure': measure, 'bar_t': attempts['bar_t'],
-                'confirmed': False}
+        return {'track': track, 'days': days, 'min_improvement': improvement, 'measure': measure,
+                'bar_t': workspace.attempt_bar(attempts['count'], days), 'confirmed': False}
     result = workspace.set_goal(args.ledger_dir, track, attempts, days, improvement, measure)
     event(args, 'goal.set', f'Finish line set: {days} days, {measure}.', track=track)
     return {**result, 'confirmed': True}
