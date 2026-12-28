@@ -114,6 +114,11 @@ class EdgeTests(unittest.TestCase):
         self.assertEqual((lucky['summary']['daily']['days_better'], lucky['summary']['daily']['days']), (2, 10))
         self.assertIn('2 of 10 days, could easily be luck', ws.past_days(lucky['summary']['daily']))
         self.assertEqual(lucky['assets']['X']['summary']['daily'], lucky['summary']['daily'])
+        # Days that kept the band are ties, not losses, including in a run saved before the Lab counted them.
+        picky = {'summary': {'daily': {'days': 10, 'days_better': 3, 't': 1.0}},
+                 'assets': {'X': {'summary': {}, 'series': rows([.7, .8, .9, 1.1, 1.1] + [1.0] * 5)}}}
+        lab.add_daily(picky)
+        self.assertIn('won 3, lost 2, tied 5 days', ws.past_days(picky['summary']['daily']))
 
 
 class GoalTests(unittest.TestCase):

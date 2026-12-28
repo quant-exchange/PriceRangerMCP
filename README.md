@@ -272,7 +272,7 @@ before the outcome and then graded. The Lab keeps the two apart:
 | You see | What it means |
 |---|---|
 | **REPLAY PASS · Edge unknown** | It beat the benchmark on past data. Worth a forward test, nothing more. |
-| **Better on 14 of 30 days. That could easily be luck.** | A few good days made the score. Shown beside every replay. |
+| **Better on 14 of 30 days. That could easily be luck.** | A few good days made the score. Shown beside every replay. Days a model kept the band count as ties, not losses. |
 | **NO EDGE YET** | A forward test is running. The checklist shows what is still missing. |
 | **FORECAST EDGE** | Sealed forecasts beat the benchmark for 10+ days, too steadily for luck given every attempt you made, with 88–92% of closes inside. Better ranges, not a profit. |
 | **TRADING EDGE** | Sealed orders made money after costs for 10+ days, too steadily for luck, and by more than the market's own move explains. Fills are simulated. |

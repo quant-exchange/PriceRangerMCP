@@ -496,7 +496,7 @@ def add_daily(run):
     """How evenly a replay's lead was spread: days won against the band, per asset and pooled. A run saved before the
     Lab kept this gets it from its own rows when it is loaded, without another `eval`. Never forward evidence."""
     pooled = defaultdict(lambda: [0.0, 0.0])
-    if 'daily' in run['summary']:
+    if 'days_tied' in run['summary'].get('daily', {}):
         return
     for asset in run['assets'].values():
         days = defaultdict(lambda: [0.0, 0.0])
@@ -798,7 +798,8 @@ def day_proof(days):
     `workspace.attempt_bar` raises that for every other model tried before this one.
     """
     diffs = [100 * (1 - model / band) for band, model in days.values() if band > 0]
-    out = {'days': len(diffs), 'days_better': sum(d > 0 for d in diffs),
+    tied = sum(abs(d) < 1e-9 for d in diffs)    # kept the band all day: neither a win nor a loss
+    out = {'days': len(diffs), 'days_better': sum(d >= 1e-9 for d in diffs), 'days_tied': tied,
            'mean_daily_pct': statistics.fmean(diffs) if diffs else None, 't': None}
     if len(diffs) >= 3 and statistics.stdev(diffs) > 0:
         out['t'] = statistics.fmean(diffs) / (statistics.stdev(diffs) / math.sqrt(len(diffs)))
