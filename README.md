@@ -277,6 +277,17 @@ before the outcome and then graded. The Lab keeps the two apart:
 | **FORECAST EDGE** | Sealed forecasts beat the benchmark for 10+ days, too steadily for luck given every attempt you made, with 88–92% of closes inside. Better ranges, not a profit. |
 | **TRADING EDGE** | Sealed orders made money after costs for 10+ days, too steadily for luck, and by more than the market's own move explains. Fills are simulated. |
 
+Once a lead is proven, the Lab keeps saying whether it is **still there**:
+
+| You see | What it means |
+|---|---|
+| **HOLDING** | Ahead over the last 14 finished days. |
+| **FADING** | Behind over the last 14. Two bad weeks can be luck, so watch it. |
+| **GONE** | Behind over the last 28. Stop relying on it. It says so until the model is ahead over 28 days again. |
+
+One bad week is not enough: in simulations, a strong and steady lead would have been called fading by mistake in 47% of
+90-day stretches judged on 7 days, but only 6% on 14. A lead that really dies is noticed after about two weeks.
+
 A short test needs a higher bar: after 41 attempts, t ≥ 4.16 at 10 days but 3.34 at 28. A missed finish line blocks the
 badge, and a model that fades loses it. Only finished UTC days count, so one rough hour cannot flip a badge. Checking every day still gives luck more chances, so the strongest
 evidence is a finish line you set before the test. Demo data can never earn a badge.

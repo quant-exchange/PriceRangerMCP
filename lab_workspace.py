@@ -285,6 +285,41 @@ def edge(kind, proof, coverage=None, goal=None, demo=False):
     return {'kind': kind, 'earned': not demo and all(ok for *_, ok in checks), 'checks': checks}
 
 
+FRESH_DAYS, GONE_DAYS = 14, 28
+FRESH = {'early': 'too early to say', 'unproven': 'no proven lead yet', 'holding': 'holding', 'fading': 'fading', 'gone': 'gone'}
+
+
+def once_proven(daily, bar):
+    """Whether the day-level t ever cleared its bar on the finished days up to then. `bar` maps days to that bar."""
+    return any((t := t_stat(daily[:n])) is not None and t >= bar(n) for n in range(EDGE_DAYS, len(daily) + 1))
+
+
+def freshness(daily, proven, unit='pct'):
+    """Is a proven lead still there? `daily` is each finished UTC day's gain, oldest first.
+
+    fading: behind over the last 14 finished days. gone: behind over the last 28 (or the whole record, if shorter), until
+    it is ahead over 28 again. Fixed on simulated edges, not on any model's record: a steady lead as strong as 3.6% a day
+    against 4% of daily noise was called fading by mistake in 6% of 90-day stretches, and one that only just cleared its
+    bar in 34%. A week instead of two did that in 47% and 85%. A lead that dies is noticed after about two weeks."""
+    state = ('unproven' if not proven else 'early' if len(daily) < FRESH_DAYS else
+             'gone' if statistics.fmean(daily[-GONE_DAYS:]) <= 0 else
+             'fading' if statistics.fmean(daily[-FRESH_DAYS:]) <= 0 else 'holding')
+    return {'state': state, 'days': len(daily),
+            **{f'last_{n}_{unit}': statistics.fmean(daily[-n:]) if len(daily) >= n else None for n in (7, FRESH_DAYS, GONE_DAYS)}}
+
+
+def fresh_line(fresh, unit='pct'):
+    """`fading: -0.40% on an average day over the last 14`, for a sentence. Empty until there is a lead to follow."""
+    if not fresh or fresh['state'] not in ('holding', 'fading', 'gone'):
+        return ''
+    n = GONE_DAYS if fresh['state'] == 'gone' else FRESH_DAYS
+    lead = fresh[f'last_{n}_{unit}']
+    if lead is None:
+        return 'gone: behind over its whole record'
+    return (f'{FRESH[fresh["state"]]}: ' + (f'{lead:+.2f}%' if unit == 'pct' else f'{lead:+.1f} bps')
+            + f' on an average day over the last {n}')
+
+
 def missing(badge):
     return '; '.join(f'{name.lower()}: {value}' for name, value, ok in badge['checks'] if not ok)
 
@@ -378,7 +413,8 @@ def today(state, ledger, runs_dir, now=None):
             'band': t.get('band') or (track.split('@')[1].removesuffix('_h4') if '@' in track else None),
             'health': test_health(mine, beat, now, lifecycle.get(track) == 'archived', demo),
             'days': (s or t).get('days', 0), 'verdict': (s or t).get('verdict', 'collecting'), 't': (s or t).get('t'),
-            'edge': (s or t).get('edge'),
+            'edge': (s or t).get('edge'), 'fresh': fresh_line((s or t).get('freshness'), 'bps' if s else 'pct'),
+            'freshness': ((s or t).get('freshness') or {}).get('state'),
             'vs_band_pct': t.get('vs_band_pct'), 'coverage_pct': t.get('coverage_pct'),
             'net_bps': s['mean_net_bps'] if s else None, 'trades': bool(s),
             'goal': judge(goal, now, demo)})
@@ -414,10 +450,13 @@ def today(state, ledger, runs_dir, now=None):
             add('warn', f'{len(h["quiet"])} of {t["assets"]} assets went quiet: {t["title"]}', some, **at)
     for t in live:
         at = {'track': t['track'], 'asset': t['asset'], 'horizon': t['horizon']}
-        if t['health']['state'] in ('running', 'closed') and not t['goal']:
+        if t['health']['state'] in ('running', 'closed') and t['freshness'] in ('fading', 'gone'):
+            add('warn', f'{EDGE[t["edge"]["kind"]]} {FRESH[t["freshness"]].upper()}: {t["title"]}',
+                f'Was proven, now {t["fresh"]}. Two bad weeks can be luck; four rarely are.', **at)
+        elif t['health']['state'] in ('running', 'closed') and not t['goal']:
             if t['edge'] and t['edge']['earned']:
-                add('good', f'{EDGE[t["edge"]["kind"]]}: {t["title"]}',
-                    f'Earned on {t["days"]} days of sealed forecasts. It can fade, so keep it running.', **at)
+                add('good', f'{EDGE[t["edge"]["kind"]]}: {t["title"]}', f'Earned on {t["days"]} days of sealed forecasts'
+                    + (f', {t["fresh"]}' if t['fresh'] else '') + '. It can fade, so keep it running.', **at)
             elif t['verdict'] == 'proven':
                 add('warn', f'Ahead, but no edge badge: {t["title"]}', f'Still missing {missing(t["edge"])}.', **at)
             elif t['t'] is not None and t['t'] <= -2:
@@ -548,6 +587,7 @@ def brief(state, now_state, limit=40):
                 else f'{percent(t["vs_band_pct"])} vs {t["band"] or "baseline"}'
             out.append(f'- `{t["track"]}` "{line(t["title"], 90)}": {STATES[t["health"]["state"]]}; {t["days"]} days; {result}; '
                        + (EDGE[t['edge']['kind']] if t['edge'] and t['edge']['earned'] else f'no edge yet, {VERDICTS[t["verdict"]]}')
+                       + (f'; {t["fresh"]}' if t['fresh'] else '')
                        + (f'; {goal_line(t["goal"])}' if t['goal'] else '; no finish line'))
         if len(tests) > limit:
             out.append(f'- {len(tests) - limit} more not listed.')

@@ -106,6 +106,29 @@ class EdgeTests(unittest.TestCase):
         self.assertFalse(self.earned(t=1.0, goal='passed'))
         self.assertFalse(self.earned(t=3.0, goal='running'))
 
+    def test_a_proven_lead_says_whether_it_is_still_there(self):
+        def state(daily, proven=True):
+            return ws.freshness(daily, proven)['state']
+        good, bad = [4.0, 2.0] * 10, [-3.0, -1.0]
+        self.assertEqual(state(good), 'holding')
+        self.assertEqual(state(good, proven=False), 'unproven')
+        self.assertEqual(state(good[:12]), 'early')
+        self.assertEqual(state(good + [-2.0] * 7), 'holding', 'one bad week is not two')
+        self.assertEqual(state(good + bad * 7), 'fading')
+        self.assertEqual(state(good + bad * 14), 'gone')
+        self.assertEqual(state(good + bad * 14 + good[:14]), 'holding', 'ahead over 28 days again')
+        self.assertEqual(ws.fresh_line(ws.freshness(good + bad * 7, True)), 'fading: -2.00% on an average day over the last 14')
+        self.assertEqual(ws.fresh_line(ws.freshness([5.0] * 3 + [-9.0] * 17, True)), 'gone: behind over its whole record')
+        self.assertEqual(ws.fresh_line(ws.freshness(good, True, 'bps'), 'bps'), 'holding: +3.0 bps on an average day over the last 14')
+        self.assertEqual(ws.fresh_line(ws.freshness(good, False)), '')
+
+    def test_a_lead_counts_as_proven_once_it_cleared_its_bar_even_if_it_later_lost_it(self):
+        won, bar = [4.0, 2.0] * 8, lambda days: 3.5
+        self.assertTrue(ws.once_proven(won, bar))
+        self.assertTrue(ws.once_proven(won + [-6.0] * 20, bar))
+        self.assertFalse(ws.once_proven(won[:9], bar), 'ten days at least')
+        self.assertFalse(ws.once_proven([4.0, -4.0] * 15, bar))
+
     def test_a_replay_says_how_many_days_it_won_even_when_saved_before_the_lab_kept_that(self):
         def rows(scores):
             return [{'target': f'2026-01-{i + 1:02d} 0{h}:00:00', 'band_is': 1.0, 'model_is': s} for i, s in enumerate(scores) for h in (1, 2)]
