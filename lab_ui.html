@@ -279,6 +279,9 @@ const HEALTH={running:['Running','mint'],closed:['Market closed','blue'],stopped
 const CALL={collecting:'Too early',proven:'Ahead, but a check failed',early:'Ahead, under 10 days',below_bar:'Ahead, below the bar',unproven:'Ahead, could be luck',negative:'Behind'};
 // The Lab says "edge" only for sealed forward results that hold every check (lab_workspace.edge). A replay never earns it.
 const EDGE={forecast:'FORECAST EDGE',trading:'TRADING EDGE'};
+// A proven lead can fade. `freshness` says where it stands on the last 14 and 28 finished days (lab_workspace.freshness).
+const FRESH={holding:['HOLDING','mint'],fading:['FADING','ember'],gone:['GONE','red']};
+const freshTag=f=>{const [label,color]=FRESH[f?.state]||[];return label?make('b',` ${label}`,color):null};
 const edgeOf=t=>{const e=t&&(t.strategy||t).edge;return e?.earned?e:null};
 const edgeBadge=e=>{const b=make('span',EDGE[e.kind],'edge');b.title='Earned on forecasts sealed before the outcome. It can fade.';return b};
 // Days a model kept the band are ties, not losses.
@@ -317,7 +320,7 @@ function renderToday(){
    const [label,color]=HEALTH[t.health.state],status=make('span',label,'dot '+color);status.title=t.health.why;
    return [status,t.health.state==='paused'||!t.asset?t.title:linkTo(t.title,()=>openTrack(t,'clock')),
      `${t.asset||'—'}${t.assets>1?` +${t.assets-1}`:''} ${t.horizon}H`,t.days,t.trades?`${bps(t.net_bps)} a trade`:`${skill(t.vs_band_pct)} vs ${t.band||'baseline'}`,
-     t.edge?.earned?edgeBadge(t.edge):CALL[t.verdict],t.goal?`${t.goal.done}/${t.goal.days} days · ${GOAL[t.goal.state]}`:'None'];
+     (()=>{const tag=freshTag({state:t.freshness}),what=t.edge?.earned?edgeBadge(t.edge):CALL[t.verdict];if(!tag)return what;const cell=make('span');cell.append(what,tag);cell.title=t.fresh;return cell})(),t.goal?`${t.goal.done}/${t.goal.days} days · ${GOAL[t.goal.state]}`:'None'];
  }));
  const wait=$('today-waiting'),rest=wait.querySelector('div');empty(rest);wait.hidden=!waiting.length;
  wait.querySelector('summary').textContent=`Passed a replay, never tested forward (${waiting.length})`;
@@ -833,6 +836,8 @@ function edgeCard(t){
  box.append(e.earned?edgeBadge(e):make('b',state.demo?'Simulated · cannot show an edge':losing?'NO EDGE · losing steadily':'NO EDGE YET',losing&&!state.demo?'red':'ember'));
  box.append(make('p',e.earned?(e.kind==='trading'?'Made money after costs on orders sealed before the outcome. Fills are simulated, so your account may differ.':'Beat its benchmark on forecasts sealed before the outcome. Better ranges, not a promise of profit.')+(t.last_day?` Results through ${t.last_day}. An edge can fade.`:'')
   :state.demo?'These prices are made up. On real data, every check below has to hold.':losing?'Sealed forecasts say this one is behind. Consider pausing it.':'It may or may not have one. Every check below has to hold on sealed forecasts.','muted'));
+ const f=s.freshness,tag=freshTag(f);
+ if(tag){const unit=v=>v==null?null:s===t?skill(v):bps(v),key=s===t?'pct':'bps',line=make('p','Is it still there?');line.append(tag,make('span',' · average day: '+[7,14,28].map(n=>[n,unit(f[`last_${n}_${key}`])]).filter(x=>x[1]).map(([n,v])=>`${v} over the last ${n}`).join(', ')+'. Fading means behind over 14 finished days, gone over 28.','muted'));box.append(line)}
  for(const [name,value,ok] of e.checks)list.append(make('li',`${ok?'✓':'○'} ${name}: ${value}`,ok?'mint':'muted'));
  box.append(list);return box;
 }

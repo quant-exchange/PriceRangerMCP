@@ -974,6 +974,10 @@ def snapshot(runs, ledger, files, demo=False, executions=None):
             'coverage_pct': coverage, **proof, 'verdict': verdict(proof['t'], proof['days'], proof['bar_t']),
             'last_day': max(done, default=None),
             'edge': workspace.edge('forecast', proof, coverage, goal, demo), **track['against']}
+        track_state = state['tracks'][namespace]
+        daily = [100 * (1 - model / b) for _, (b, model) in sorted(done.items()) if b > 0]
+        track_state['freshness'] = workspace.freshness(
+            daily, not demo and (track_state['edge']['earned'] or workspace.once_proven(daily, bar)))
         if stamped.get(namespace):
             state['tracks'][namespace]['timestamped'] = len(stamped[namespace])
             state['tracks'][namespace]['public'] = len(seal_timestamps.recorded(ledger, namespace))
@@ -984,6 +988,13 @@ def snapshot(runs, ledger, files, demo=False, executions=None):
             strategy['bar_t'] = bar(max(strategy['days'], workspace.EDGE_DAYS))
             strategy['verdict'] = verdict(strategy['t'], strategy['days'], strategy['bar_t'])
             strategy['edge'] = workspace.edge('trading', strategy, goal=goal, demo=demo)
+            nets = defaultdict(list)
+            for t in track['trades']:
+                if t['filled'] and not t.get('overlaps') and t['entry_bar_utc'][:10] < today:
+                    nets[t['entry_bar_utc'][:10]].append(t['net_bps'])
+            daily = [statistics.fmean(v) for _, v in sorted(nets.items())]
+            strategy['freshness'] = workspace.freshness(
+                daily, not demo and (strategy['edge']['earned'] or workspace.once_proven(daily, bar)), 'bps')
             state['tracks'][namespace]['strategy'] = strategy
     if executions:
         # What paper and live bots reported, joined to the seals above: replay -> sealed clock -> account.
