@@ -450,6 +450,39 @@ class ModelLabTests(unittest.TestCase):
             feed.refresh()
             self.assertIn('corrupted seal', json.loads(feed.body)['errors'][0])
 
+    def test_an_unchanged_seal_is_remembered_but_an_edited_moved_or_deleted_one_is_not(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runs, ledger = Path(tmp) / 'runs', Path(tmp) / 'ledger'
+            record = {'model': 'm-1', 'asset': 'BTC', 'horizon_hours': 1, 'target_time_utc': '2026-12-01 10:00:00',
+                      'target_end_utc': '2026-12-01 11:00:00', 'issued_at_utc': '2026-12-01T10:05:00+00:00', 'anchor': 100.0,
+                      'published_band': [99.0, 101.0], 'candidate_band': [99.5, 100.5]}
+            path = ledger / 'm-1' / 'issues' / 'BTC' / '20261201T10.json'
+            path.parent.mkdir(parents=True)
+            path.write_text(json.dumps(timer.seal(record)))
+
+            def look():
+                state = lab.snapshot(runs, ledger, lab.inventory(runs, ledger))
+                return sum(c['sealed'] for c in state['clocks']), state['errors']
+            self.assertEqual(look(), (1, []))
+            with patch.object(timer, 'verify_sealed', side_effect=AssertionError('read again')):
+                self.assertEqual(look(), (1, []))
+            wrong = ledger / 'm-1' / 'issues' / 'ETH' / path.name
+            wrong.parent.mkdir()
+            wrong.write_bytes(path.read_bytes())
+            self.assertEqual((look()[0], 'identity mismatch' in look()[1][0]), (1, True))
+            wrong.unlink()
+            path.write_text(path.read_text().replace('100.5', '100.9'))
+            self.assertEqual((look()[0], len(look()[1])), (0, 1))
+            path.unlink()
+            self.assertEqual(look(), (0, []))
+
+    def test_a_slow_rebuild_rests_longer_and_a_quick_one_does_not(self):
+        feed = lab.Feed(Path('runs'), Path('ledger'), True)
+        waits = []
+        for feed.took in (0.05, 1.5, 9.0):
+            waits.append(feed.rest())
+        self.assertEqual(waits, [2.0, 15.0, 30.0])
+
     def test_unchanged_seals_are_verified_once_and_new_ones_are_seen_by_the_cheap_poll(self):
         # A long-running forward clock holds tens of thousands of seals; re-hashing all of them every two seconds
         # kept the dashboard busy for over a minute per pass.

@@ -782,17 +782,22 @@ def settle(args):
         print(json.dumps({'model': namespace, 'asset': sym, 'new_settlements': count}))
 
 
+SHARED = {'asset', 'model', 'band', 'evidence_mode', 'target_time_utc', 'target_end_utc'}
+
 # Sealed files are write-once, so a file whose (mtime, size) is unchanged is the file already verified. Keyed by
 # path, not an LRU: a bounded LRU smaller than the ledger misses on every pass of a full scan, and a long-running
 # forward clock writes tens of thousands of seals.
 _VERIFIED: dict = {}
+# Where each verified seal belongs, so a pass over an unchanged ledger is one lookup a file.
+_PLACED: dict = {}
 
 
 def verified(path, stamp, size):
     hit = _VERIFIED.get(path)
     if hit is not None and hit[0] == (stamp, size):
         return hit[1]
-    obj = timer.verify_sealed(path)
+    # A ledger repeats the same few keys and names in every seal; share them instead of holding a copy per file.
+    obj = {sys.intern(k): sys.intern(v) if k in SHARED else v for k, v in timer.verify_sealed(path).items()}
     _VERIFIED[path] = ((stamp, size), obj)
     return obj
 
@@ -833,7 +838,12 @@ def snapshot(runs, ledger, files, demo=False, executions=None):
              'errors': [], 'executions': {'bots': {}, 'errors': []}, 'goals': {}, 'journal': []}
     issues, settled, traded, stamped = {}, {}, {}, {}
     lifecycle = timer.lifecycle(ledger)
+    shelves = {'issues': issues, 'settlements': settled, 'trades': traded}
     for path, stamp, size in files:
+        placed = _PLACED.get(path)
+        if placed is not None and placed[0] == (stamp, size, ledger):
+            shelves[placed[1]][placed[2]] = placed[3]
+            continue
         if path == ledger / timer.LIFECYCLE or path.parent.name == seal_timestamps.FOLDER:
             continue
         try:
@@ -877,7 +887,8 @@ def snapshot(runs, ledger, files, demo=False, executions=None):
                     h = obj.get('horizon_hours', 1)
                     if timer.ledger_key(obj['model'], h) != namespace:
                         raise ValueError('ledger namespace mismatch')
-                {'issues': issues, 'settlements': settled, 'trades': traded}[kind][namespace, asset, name] = obj
+                shelves[kind][namespace, asset, name] = obj
+                _PLACED[path] = ((stamp, size, ledger), kind, (namespace, asset, name), obj)
         except (OSError, KeyError, ValueError, TypeError) as err:
             state['errors'].append(f'{path.name}: {err}')
     state['journal'] = [e for e in state['events'] if e.get('event') == 'agent.note'][-30:]
@@ -890,6 +901,7 @@ def snapshot(runs, ledger, files, demo=False, executions=None):
         state['errors'].append(f'Finish line: {err}')
     for gone in _VERIFIED.keys() - {path for path, _, _ in files}:
         del _VERIFIED[gone]
+        _PLACED.pop(gone, None)
     for key in settled.keys() - issues.keys():
         state['errors'].append(f'{"/".join(key)}: settlement without a verified issue')
     for key in traded.keys() - issues.keys():
@@ -1061,6 +1073,12 @@ class Feed:
         self.changed = threading.Condition()
         self.light = None    # the state without per-row series, for Today and the text written for an AI
         self.marks, self.swept, self.date = None, 0.0, None
+        self.took = 0.0      # seconds the last rebuild needed
+
+    def rest(self):
+        """Seconds until the next look: 2 on a small ledger, up to 30 when a rebuild is slow, so a large one with clocks
+        writing all day does not keep a core busy."""
+        return max(2.0, min(30.0, 10 * self.took))
 
     def refresh(self, full=True):
         marks, started = fingerprint(self.runs, self.ledger, self.executions), time.monotonic()
@@ -1078,6 +1096,7 @@ class Feed:
                     self.body = body
                     self.revision += 1
                     self.changed.notify_all()
+            self.took = time.monotonic() - started
         # Recorded only after a successful read, so a failed pass is retried on the next tick.
         self.marks, self.swept = marks, started
 
@@ -1237,7 +1256,7 @@ def serve(args, demo=False):
                     feed.revision += 1
                     feed.changed.notify_all()
             full = False
-            if stop.wait(2):
+            if stop.wait(feed.rest()):
                 return
 
     class Server(ThreadingHTTPServer):
