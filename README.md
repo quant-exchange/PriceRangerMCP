@@ -462,6 +462,10 @@ return {"lo": lo, "hi": hi, "trade": {"side": "long", "entry": None, "take_profi
   take-profit; a bar that reaches both counts the **stop**, a bar that opens beyond a level exits at
   its open, and a take-profit cannot fill in a bar where a limit entry filled after the open.
   Otherwise it exits at the last bar's close.
+- **Or roll the sell with each forecast.** Add `"roll_until": "2026-12-31 21:00:00"` (a UTC hour) to hold a fill until
+  then instead: its sell moves to the `take_profit` in each later seal on that asset, and what is left goes at the last
+  bar's close. The entry still works for the horizon only. To move the sell without a new order, return
+  `{"side": "flat", "take_profit": tp}`.
 - **Graded by day, beside the market.** The Lab reports fills, winners, the mean net return a trade
   and a day-level t test that it makes money, next to the market's own move over the same windows
   (a long-only rule in a rising market shows what it rode). It also splits the mean gross into

@@ -180,6 +180,8 @@ A model may also return a trading rule beside its band, which the Lab seals and 
   bar reaching both counts the stop; a bar opening beyond a level exits at its open; no
   take-profit in a bar where a limit filled after the open. Otherwise exit at the last bar's close.
   A fill holding any of the same hourly bars as an earlier-decided fill on that asset is not graded.
+- **Rolling exit (optional):** `"roll_until": "YYYY-MM-DD HH:00:00"` (UTC) holds a fill until then, its take-profit
+  moving to the one in each later seal. `{"side": "flat", "take_profit": tp}` moves it without a new order.
 - **Cost:** `net_bps = 10^4 × side × (exit/entry − 1) − 2 × fee_bps`. The cost per side is sealed
   with the order: `--fee-bps`, else 25 for crypto and 2 for stocks and metals. `eval --costs-from BOT`
   replays an asset at what that bot's account really paid a side once it has 10 sealed round trips there,

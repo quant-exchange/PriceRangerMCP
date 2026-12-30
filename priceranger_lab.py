@@ -332,7 +332,7 @@ def evaluate(payload, model, end, points, warmup_days, fee_bps=None):
     if not eligible:
         raise ValueError(f'{payload["asset"]}: no traded test rows after warm-up')
 
-    series = []
+    series, orders = [], []
     for values, anchor_time, target in eligible[-points:]:
         r = dict(zip(cols, values, strict=True))
         anchor, lo, hi = (positive(r[k]) for k in ('anchor_close', 'band90_lo', 'band90_hi'))
@@ -374,8 +374,11 @@ def evaluate(payload, model, end, points, warmup_days, fee_bps=None):
                        'unchanged': pl == lo and ph == hi})
         if pred.get('trade') is not None:
             # Decided when the anchor bar closed, as a forward seal is: the order trades from the next bar's open.
-            order = timer.check_trade(pred['trade'], anchor)
-            series[-1]['trade'] = compact_trade(timer.settle_trade(order, ohlcv, anchor_time + HOUR, h, cost))
+            orders.append((series[-1], anchor_time + HOUR, timer.check_trade(pred['trade'], anchor)))
+    moves = [(at, o['side'], o['take_profit']) for _, at, o in orders if o.get('take_profit') is not None]
+    for row, at, order in orders:
+        rolls = timer.rolls_after(order, at, moves) if order.get('roll_until') else ()
+        row['trade'] = compact_trade(timer.settle_trade(order, ohlcv, at, h, cost, rolls))
     traded_rows = [r for r in series if r.get('trade')]
     for r, t in zip(traded_rows, exposure_filter([r['trade'] for r in traded_rows])):
         r['trade'] = t

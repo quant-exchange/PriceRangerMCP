@@ -1,6 +1,7 @@
 import argparse
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -471,7 +472,9 @@ class ModelLabTests(unittest.TestCase):
             wrong.write_bytes(path.read_bytes())
             self.assertEqual((look()[0], 'identity mismatch' in look()[1][0]), (1, True))
             wrong.unlink()
+            written = path.stat().st_mtime_ns
             path.write_text(path.read_text().replace('100.5', '100.9'))
+            os.utime(path, ns=(written, written + 10**9))   # as any later edit; this one can land in the same clock tick
             self.assertEqual((look()[0], len(look()[1])), (0, 1))
             path.unlink()
             self.assertEqual(look(), (0, []))
@@ -616,6 +619,34 @@ class ModelLabTests(unittest.TestCase):
         self.assertEqual(timer.settle_trade({'side': 'flat'}, [], decided, 1, 5)['net_bps'], 0.0)
         for bad in ({'side': 'buy'}, {'side': 'long', 'stop': 101.0}, {'side': 'short', 'take_profit': 101.0},
                     {'side': 'long', 'entry': float('nan')}, {'side': 'long', 'stop': True}):
+            with self.assertRaises(ValueError):
+                timer.check_trade(bad, 100.0)
+
+    def test_a_rolling_trade_is_held_while_each_later_seal_moves_its_sell(self):
+        def at(hour, minute=57):
+            return datetime(2026, 12, 1, hour, minute, tzinfo=timezone.utc)
+
+        def bars(*ohlc):
+            return [[f'2026-12-01 {10 + i:02d}:00:00', *row, 1.0] for i, row in enumerate([(100, 100, 100, 100), *ohlc])]
+
+        order = timer.check_trade({'side': 'long', 'entry': 99, 'take_profit': 102, 'roll_until': '2026-12-01 14:00:00'}, 100.0)
+        day = bars((100, 103, 98, 99), (99, 101, 98, 100), (100, 100.5, 97, 98))
+        moved = timer.settle_trade(order, day, at(10), 1, 0, [(at(11), 100.8), (at(12), 99.5)])
+        self.assertEqual((moved['exit_bar_utc'], moved['exit_price']), ('2026-12-01 12:00:00', 100.8),
+                         'not sold in the hour it was bought, nor at the first target, but at the one sealed before 12:00')
+        late = timer.settle_trade(order, day, at(10), 1, 0, [(at(12, 1), 100.8), (at(12), 100.4)])
+        self.assertEqual((late['exit_bar_utc'], late['exit_price']), ('2026-12-01 13:00:00', 100.4),
+                         'a seal made after a bar opened cannot sell in that bar')
+        kept = timer.settle_trade(order, day, at(10), 1, 0)
+        self.assertEqual((kept['exit_reason'], kept['exit_price']), ('time', 98), 'closed at the last bar before roll_until')
+        self.assertIsNone(timer.settle_trade(order, day[:-1], at(10), 1, 0), 'waits for the whole hold')
+        missed = timer.settle_trade(order, bars((100, 101, 99.5, 100), (100, 100, 90, 95), (95, 95, 95, 95)), at(10), 1, 0)
+        self.assertEqual((missed['filled'], missed['drift_bps']), (False, 0.0), 'the entry only works in its own hour')
+        moves = [(at(9), 'long', 1.0), (at(11), 'flat', 2.0), (at(12), 'short', 3.0), (at(12), 'long', 4.0), (at(14, 0), 'long', 5.0)]
+        self.assertEqual(timer.rolls_after(order, at(10), moves), [(at(11), 2.0), (at(12), 4.0)])
+        self.assertEqual(timer.check_trade({'side': 'flat', 'take_profit': 101}, 100.0), {'side': 'flat', 'take_profit': 101.0})
+        for bad in ({'side': 'long', 'roll_until': '2026-12-01 14:00:00'},
+                    {'side': 'long', 'take_profit': 102, 'roll_until': '2026-12-01 14:30:00'}):
             with self.assertRaises(ValueError):
                 timer.check_trade(bad, 100.0)
 
