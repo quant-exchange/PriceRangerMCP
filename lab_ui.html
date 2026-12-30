@@ -415,8 +415,8 @@ function costLine(c){const n=`${c.measured_trades} round trip${c.measured_trades
  if(c.source==='measured')return `Costs measured on ${c.bot}’s ${c.account} account: ${c.fee_bps_per_side.toFixed(1)} bps a side over ${n}.`;
  if(c.source==='floor')return `${c.bot}’s ${c.account} account paid ${c.measured_bps_per_side.toFixed(1)} bps a side over ${n}, under the ${c.fee_bps_per_side} bps floor, so the floor applies.`;
  return `Costs: the default ${c.fee_bps_per_side} bps a side. ${c.bot} has ${n} of the ${c.min_trades} needed to measure them.`}
-function orderLine(v){const o=v.trade,r=v.trade_result;if(o.side==='flat')return 'Order: flat (no trade).';
- return `Order: ${o.side.toUpperCase()} · ${o.entry==null?'market at the next bar’s open':`limit ${price(o.entry)}`} · take-profit ${price(o.take_profit)} · stop ${price(o.stop)} · ${v.fee_bps} bps a side → `+
+function orderLine(v){const o=v.trade,r=v.trade_result;if(o.side==='flat')return o.take_profit==null?'Order: flat (no trade).':`Order: no new trade · moves a held trade’s sell to ${price(o.take_profit)}.`;
+ return `Order: ${o.side.toUpperCase()} · ${o.entry==null?'market at the next bar’s open':`limit ${price(o.entry)}`} · take-profit ${price(o.take_profit)} · stop ${price(o.stop)}${o.roll_until?` · held to ${o.roll_until.slice(11,16)} UTC, the sell moving with each new seal`:''} · ${v.fee_bps} bps a side → `+
   (!r?'awaiting its bars.':!r.filled?'not filled.':`filled ${price(r.entry_price)} (${r.entry_bar_utc} bar), exit ${price(r.exit_price)} on ${r.exit_reason.replace('_','-')}, net ${bps(r.net_bps)}.`)}
 function table(parent,heads,rows,rowHeaders=false){
  const t=make('table'),h=t.createTHead().insertRow();heads.forEach(k=>h.append(make('th',k)));

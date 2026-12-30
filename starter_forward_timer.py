@@ -100,19 +100,28 @@ def check_trade(trade, anchor: float) -> dict:
     """The optional order a model returns beside its band, normalised. Raises ValueError for an invalid order.
 
     {'side': 'long' | 'short' | 'flat', 'entry': limit price or None for market,
-     'take_profit': price or None, 'stop': price or None}
+     'take_profit': price or None, 'stop': price or None,
+     'roll_until': 'YYYY-MM-DD HH:00:00' UTC, optional: hold a fill until then instead of `hold_bars`, its take-profit
+                   moving to the one in each later seal on the asset. The entry still works for `hold_bars` only.}
+    A flat order may carry a take_profit too: it opens nothing and only moves the sell of a trade being held.
     """
     if not isinstance(trade, dict) or trade.get('side') not in TRADE_SIDES:
         raise ValueError(f'trade must be a dict with side in {TRADE_SIDES}')
     out = {'side': trade['side']}
-    if out['side'] == 'flat':
+    if out['side'] == 'flat' and trade.get('take_profit') is None:
         return out
-    for key in ('entry', 'take_profit', 'stop'):
+    for key in ('take_profit',) if out['side'] == 'flat' else ('entry', 'take_profit', 'stop'):
         value = trade.get(key)
         if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))
                                   or not math.isfinite(value) or value <= 0):
             raise ValueError(f'trade {key} must be a positive finite price or None')
         out[key] = None if value is None else float(value)
+    if out['side'] == 'flat':
+        return out
+    if trade.get('roll_until') is not None:
+        if not isinstance(trade['roll_until'], str) or not trade['roll_until'].endswith(':00:00') or out['take_profit'] is None:
+            raise ValueError('trade roll_until must be a UTC hour, YYYY-MM-DD HH:00:00, beside a take_profit')
+        out['roll_until'] = parse_utc(trade['roll_until']).strftime(FMT)
     sign, ref = (1 if out['side'] == 'long' else -1), out['entry'] or float(anchor)
     if out['take_profit'] is not None and sign * (out['take_profit'] - ref) <= 0:
         raise ValueError('trade take_profit must be on the profit side of the entry')
@@ -121,7 +130,8 @@ def check_trade(trade, anchor: float) -> dict:
     return out
 
 
-def settle_trade(trade: dict, ohlcv: list, decided_at: datetime, hold_bars: int, fee_bps: float) -> dict | None:
+def settle_trade(trade: dict, ohlcv: list, decided_at: datetime, hold_bars: int, fee_bps: float,
+                 rolls=()) -> dict | None:
     """Settle one order on the first `hold_bars` traded hourly bars that open after it was decided; None until
     they have all settled, or when the payload no longer reaches back to the decision.
 
@@ -130,6 +140,9 @@ def settle_trade(trade: dict, ohlcv: list, decided_at: datetime, hold_bars: int,
     bar touches both, the stop counts. A take-profit cannot fill in a bar where a limit entry filled after the
     open, because the order of prices inside that bar is unknown. Otherwise the position exits at the last bar's
     close.
+
+    With `roll_until`, a fill is held to the last bar before that time. `rolls` lists (decided_at, take_profit) for
+    the later seals on the asset, oldest first; each bar uses the newest one decided before it opened.
     """
     if trade['side'] == 'flat':
         return {'side': 'flat', 'filled': False, 'exit_reason': 'flat', 'gross_bps': 0.0, 'net_bps': 0.0,
@@ -138,14 +151,26 @@ def settle_trade(trade: dict, ohlcv: list, decided_at: datetime, hold_bars: int,
     # not the order's bar.
     if not ohlcv or parse_utc(ohlcv[0][0]) > decided_at:
         return None
-    window = [b for b in ohlcv if parse_utc(b[0]) > decided_at][:hold_bars]
+    after = [b for b in ohlcv if parse_utc(b[0]) > decided_at]
+    window = after[:hold_bars]
     if len(window) < hold_bars:
         return None
+    end = parse_utc(trade['roll_until']) if trade.get('roll_until') else None
+    entry_bars = len(window)
+    if end is not None:
+        if parse_utc(after[-1][0]) + timedelta(hours=1) < end:
+            return None
+        window = [b for b in after if parse_utc(b[0]) < end] or window
     sign = 1 if trade['side'] == 'long' else -1
     limit, tp, stop = trade.get('entry'), trade.get('take_profit'), trade.get('stop')
     entry = exit_price = entry_bar = exit_bar = None
     reason = 'unfilled'
-    for stamp, o, h, low, _c, *_ in window:
+    for i, (stamp, o, h, low, _c, *_) in enumerate(window):
+        if end is not None:
+            if entry is None and i >= entry_bars:
+                window = window[:entry_bars]
+                break
+            tp = next((price for at, price in reversed(rolls) if at < parse_utc(stamp)), tp)
         favourable, adverse = (h, low) if sign > 0 else (low, h)
         whole_bar = entry is not None
         if entry is None:
@@ -175,6 +200,17 @@ def settle_trade(trade: dict, ohlcv: list, decided_at: datetime, hold_bars: int,
             'entry_price': entry, 'exit_bar_utc': exit_bar, 'exit_price': exit_price, 'exit_reason': reason,
             'gross_bps': gross, 'net_bps': gross - 2.0 * fee_bps if entry is not None else 0.0,
             'drift_bps': (window[-1][4] / window[0][1] - 1.0) * 1e4, 'fee_bps_per_side': fee_bps}
+
+
+def roll_prices(issues: list[dict]) -> list[tuple]:
+    """(decided_at, side, take_profit) of each sealed order that can move a held trade's sell, oldest first."""
+    orders = [(parse_utc(i['issued_at_utc']), i['trade']) for i in issues if isinstance(i.get('trade'), dict)]
+    return sorted((at, t['side'], t['take_profit']) for at, t in orders if t.get('take_profit') is not None)
+
+
+def rolls_after(trade: dict, decided_at: datetime, moves: list[tuple]) -> list[tuple]:
+    end = parse_utc(trade['roll_until'])
+    return [(at, price) for at, side, price in moves if decided_at < at < end and side in ('flat', trade['side'])]
 
 
 def resolve_token(explicit: str | None = None) -> str:
@@ -647,7 +683,7 @@ def settle_trades(
     if not issues_dir.exists():
         return 0
     bars = sorted(receipts_payload['ohlcv'], key=lambda b: b[0])
-    newly = 0
+    newly, moves = 0, None
     for issue_path in sorted(issues_dir.glob('*.json')):
         out = trades_dir / issue_path.name
         if out.exists():
@@ -655,9 +691,13 @@ def settle_trades(
         issue = json.loads(issue_path.read_text())
         if not isinstance(issue.get('trade'), dict):
             continue
-        issue = verify_sealed(issue_path)
+        issue, rolls = verify_sealed(issue_path), ()
+        if issue['trade'].get('roll_until'):
+            if moves is None:
+                moves = roll_prices([verify_sealed(p) for p in issues_dir.glob('*.json')])
+            rolls = rolls_after(issue['trade'], parse_utc(issue['issued_at_utc']), moves)
         result = settle_trade(issue['trade'], bars, parse_utc(issue['issued_at_utc']), int(issue['hold_bars']),
-                              float(issue['fee_bps_per_side']))
+                              float(issue['fee_bps_per_side']), rolls)
         if result is None:
             continue
         record = seal({'schema_version': 1, 'issue_sha256': issue['sha256'], 'model': model_name,
