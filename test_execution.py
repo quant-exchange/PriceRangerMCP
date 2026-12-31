@@ -450,6 +450,8 @@ class AlpacaAdapterTests(unittest.TestCase):
             self.assertIsNone(pending['sealed']['mean_net_bps'])
             self.assertIsNone(pending['sealed']['shortfall_bps'])
             self.assertEqual(pending['costs'], {})
+            # Bought and sold at 100: the prices made nothing, and the coin kept as a fee is not counted as a loss here.
+            self.assertAlmostEqual(pending['sealed']['before_fees_usd'], 0)
             fake.activities.append(activity('f', 'CFEE', net_amount='-.25'))
             for expected in (1, 0):
                 result = lab_alpaca.sync(tmp, 'edge', env=self.ENV, opener=fake, now=NOW, fees_only=True)
