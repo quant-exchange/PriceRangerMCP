@@ -227,6 +227,18 @@ class ExecutionLedgerTests(unittest.TestCase):
                          [3, 1, 1, 1, 1, 1])
         self.assertEqual(out['skip_reasons'], {'asset_busy': 1})
 
+    def test_a_new_bot_whose_first_orders_are_still_working_does_not_lose_its_panel(self):
+        directory = self.root / 'newbot'
+        directory.mkdir(parents=True)
+        line = json.dumps(dict(bot='newbot', asset='BTC', event='opened', seal=SEAL)) + '\n'
+        (directory / 'opportunities.jsonl').write_text(line)
+        self.assertEqual(ex.opportunities(directory, {SEAL: {'issue': {'asset': 'BTC'}}}, set()), {})
+        self.assertEqual(ex.opportunities(directory, {SEAL: {'issue': {'asset': 'BTC'}}}, {'paper'}),
+                         {('paper', SEAL): ('opened', None)})
+        (directory / 'opportunities.jsonl').write_text(line.replace('newbot', 'other'))
+        with self.assertRaisesRegex(ValueError, 'mismatch'):
+            ex.opportunities(directory, {SEAL: {'issue': {'asset': 'BTC'}}}, set())
+
     def test_the_schema_file_matches_the_validator(self):
         schema = json.loads((HERE / 'execution_v1.schema.json').read_text())
         by_type = {v['properties']['type']['const']: v for v in schema['oneOf']}
