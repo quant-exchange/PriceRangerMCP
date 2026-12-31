@@ -887,6 +887,11 @@ python priceranger_lab.py forward --model my_model.py --assets BTC,NVDA --horizo
   Until then `forward` reports `no_live_band` and tries again on its next tick. A band has receipts only from the
   hour its own clock started.
 
+**A whole day, for stocks.** `--horizon 24` on `eval` and `forward` forecasts from one 4pm New York close to the next. One bar
+is one trading day, so a model sees up to 500 days of them, today's included; a trade is held for one day. Run `forward`
+between 4:25pm and 6pm New York on a trading day (1:25pm to 3pm on a half day). Its tracks end in `_h24`. Rows marked
+`plain_replayed` are the same rule worked out for days before its first seal: fine to practise on, not a forward record.
+
 Library bands come with an invitation, like the live receipts. The offline demo (`serve --demo`) shows the idea on
 synthetic data: one attempt in the 4H timeline is graded against a synthetic tighter band.
 

@@ -74,6 +74,19 @@ def us_holidays(year):
         nth(9, 0, 1), nth(11, 3, 4), observed(date(year, 12, 25))}
 
 
+SUFFIX = re.compile(r'_h(4|24)$')
+
+
+def horizon_of(track):
+    found = SUFFIX.search(track)
+    return int(found[1]) if found else 1
+
+
+def version_of(track):
+    """The model version a track belongs to: its name without the band and the horizon."""
+    return SUFFIX.sub('', track.split('@')[0])
+
+
 @lru_cache(maxsize=20000)
 def market_open(kind, hour):
     """Whether PriceRanger's bands normally print in this UTC hour. Stocks print around the clock on trading days,
@@ -207,7 +220,7 @@ def goal_days(goal, assets, no_overlap):
                 day['open'] += 1
                 continue
             target = timer.parse_utc(issue['target_time_utc'])
-            if last is None or target >= last + issue.get('horizon_hours', 1) * HOUR:
+            if last is None or target >= last + timer.spacing(issue.get('horizon_hours', 1)):
                 last = target
                 day['n'] += 1
                 day['inside'] += settled['model_covered']
@@ -409,8 +422,8 @@ def today(state, ledger, runs_dir, now=None):
         goal = state['goals'].get(track)
         tests.append({
             'track': track, 'title': title(state, track), 'asset': assets[0] if assets else None, 'assets': len(assets),
-            'horizon': mine[0]['horizon'] if mine else runs[-1]['horizon'] if runs else 4 if track.endswith('_h4') else 1,
-            'band': t.get('band') or (track.split('@')[1].removesuffix('_h4') if '@' in track else None),
+            'horizon': mine[0]['horizon'] if mine else runs[-1]['horizon'] if runs else horizon_of(track),
+            'band': t.get('band') or (SUFFIX.sub('', track.split('@')[1]) if '@' in track else None),
             'health': test_health(mine, beat, now, lifecycle.get(track) == 'archived', demo),
             'days': (s or t).get('days', 0), 'verdict': (s or t).get('verdict', 'collecting'), 't': (s or t).get('t'),
             'edge': (s or t).get('edge'), 'fresh': fresh_line((s or t).get('freshness'), 'bps' if s else 'pct'),

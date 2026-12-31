@@ -75,6 +75,8 @@ Two contract details catch most first models:
    ```
 
 4. `forward` checks accepted receipts for settlements and uses MCP `get_range_forecast` by default.
+   For stocks, `--horizon 24` forecasts from one 4pm New York close to the next: daily bars, the day that just closed included,
+   and `forward` must run between 4:25pm and 6pm New York.
    For a library benchmark, use `--band pulse_qr --horizon 1` on both `eval` and `forward`;
    the Lab loads its sealed row from REST. To inspect it via MCP, check `list_assets(full=true)`
    and pass `band="pulse_qr"` to `get_range_forecast` with an offered asset. Check `available`
