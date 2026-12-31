@@ -650,6 +650,52 @@ class ModelLabTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 timer.check_trade(bad, 100.0)
 
+    def test_a_daily_stock_range_spans_one_trading_day_over_weekends_and_half_days(self):
+        # Closes at 16:00 New York (21:00 UTC), and at 13:00 on 24 December. No bar on Christmas or a weekend.
+        stamps = [f'2026-12-{day} {17 if day == "24" else 20}:00:00' for day in ('21', '22', '23', '24', '28', '29', '30', '31')]
+        ohlcv = [[s, 100 + i, 103 + i, 98 + i, 101.0 + i, 1.0] for i, s in enumerate(stamps)]
+        rows = [[a[0], b[0], a[4], a[4], a[4] * .97, a[4] * 1.03, None, None, b[4], True, 'plain'] for a, b in zip(ohlcv, ohlcv[1:])]
+        p = {'asset': 'UNH', 'asset_class': 'stock', 'horizon_hours': 24, 'columns': lab.synthetic_payload(4)['columns'], 'rows': rows,
+             'bar_columns': ['bar_utc', 'close'], 'bars': [[b[0], b[4]] for b in ohlcv],
+             'ohlcv_columns': list(timer.OHLCV_COLUMNS), 'ohlcv': ohlcv}
+        seen = []
+
+        class Daily:
+            __name__ = 'daily'
+
+            @staticmethod
+            def predict_live(view, anchor, lo, hi, target):
+                seen.append((view['ohlcv'][-1][0], view['decided_at_utc'], view['rows'][-1][1] if view['rows'] else None))
+                return {'lo': lo, 'hi': hi, 'trade': {'side': 'long', 'take_profit': anchor * 1.5, 'stop': anchor * .5}}
+        series = lab.evaluate(p, Daily, datetime(2027, 1, 1, tzinfo=timezone.utc), 60, 0, fee_bps=0)
+        self.assertEqual([r['target'] for r in series], stamps[2:], 'every trading day after the first is graded, half days included')
+        self.assertEqual(seen[2], (stamps[3], '2026-12-24 18:00:00', stamps[3]), 'it sees the day that just closed, and nothing later')
+        self.assertEqual((series[2]['trade']['entry_bar_utc'], series[2]['trade']['exit_bar_utc']), (stamps[4], stamps[4]), 'one day')
+
+        live = {'band': {'id': 'baseline'}, 'anchor_bar_utc': stamps[-1], 'target_bar_utc': '2027-01-04 20:00:00', 'anchor': 108.0,
+                'band_lo': 105.0, 'band_hi': 111.0, 'issued_at_utc': '2026-12-31T21:20:00+00:00'}
+        with tempfile.TemporaryDirectory() as tmp, patch.object(timer.urllib.request, 'urlopen') as opened:
+            opened.return_value.__enter__.return_value.read.return_value = json.dumps(live).encode()
+            row = timer.fetch_live('UNH', 'token', None, 24)
+            self.assertIn('/api/band-live/UNH?band=baseline&horizon=24', opened.call_args.args[0].full_url)
+
+            def seal(at):
+                return timer.issue_sealed_forecast(Path(tmp), 'daily', Daily, 'UNH', p, row, now_utc=at, horizon=24)
+            self.assertEqual(seal(datetime(2026, 12, 31, 23, 0, tzinfo=timezone.utc))[0], 'skipped_past_cutoff')
+            status, path = seal(datetime(2026, 12, 31, 21, 26, tzinfo=timezone.utc))
+            issue = json.loads(path.read_text())
+            self.assertEqual((status, issue['hold_bars'], issue['target_end_utc'], 'band' in issue),
+                             ('sealed', 1, '2027-01-04 21:00:00', False))
+            monday = ['2027-01-04 20:00:00', 109.0, 112.0, 107.0, 110.0, 1.0]
+            p['ohlcv'], p['bars'] = ohlcv + [monday], p['bars'] + [[monday[0], 110.0]]
+            p['rows'] = rows + [[stamps[-1], monday[0], 108.0, 108.0, 105.0, 111.0, None, None, 110.0, True, 'plain']]
+            self.assertEqual(timer.settle_ledger(Path(tmp), 'daily', 'UNH', p, horizon=24), 2)
+            trade = json.loads((Path(tmp) / 'daily_h24/trades/UNH/20270104T20.json').read_text())
+            self.assertEqual((trade['entry_price'], trade['exit_price']), (109.0, 110.0))
+        workspace = lab.workspace
+        self.assertEqual([(workspace.horizon_of(k), workspace.version_of(k)) for k in ('m-1', 'm-1@b_h4', 'm-1_h24')],
+                         [(1, 'm-1'), (4, 'm-1'), (24, 'm-1')])
+
     def test_forward_trades_are_sealed_with_their_cost_and_settled_once_bars_have_ohlcv(self):
         class Trader:
             __name__ = 'trader'
@@ -814,7 +860,7 @@ class ModelLabTests(unittest.TestCase):
                     patch.object(timer, 'utc_now', return_value=timer.parse_utc(a) + lab.HOUR + timedelta(seconds=75)), \
                     patch.object(timer, 'fetch_live_band', return_value=live) as live_band:
                 lab.forward_tick(args, Narrow, key, 'digest', 'token')
-                live_band.assert_called_once_with('SIM', 'token', 'sim_tight', 1)
+                live_band.assert_called_once_with('SIM', 'token', 'sim_tight', horizon=1, base_url=timer.API_URL)
                 self.assertEqual(asked, ['sim_tight', None], 'the band to build on, then the baseline to settle with')
                 issue = timer.verify_sealed(root / 'clock' / key / 'issues' / 'SIM' / f'{timer.parse_utc(t):%Y%m%dT%H}.json')
                 self.assertEqual((issue['band'], issue['published_band']), ('sim_tight', [low, high]))

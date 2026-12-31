@@ -326,7 +326,7 @@ def evaluate(payload, model, end, points, warmup_days, fee_bps=None):
             continue
         if target <= anchor:
             raise ValueError('Receipt target must be after its anchor')
-        if last_target is None or target - last_target >= h * HOUR:
+        if last_target is None or target - last_target >= timer.spacing(h):
             eligible.append((r, anchor, target))
             last_target = target
     if not eligible:
@@ -340,14 +340,15 @@ def evaluate(payload, model, end, points, warmup_days, fee_bps=None):
             raise ValueError('Invalid published band')
         # Timestamps label the START of a bar. Exclude the anchor's eventually
         # revised close too: the issued anchor price is the separate argument.
-        n = bisect.bisect_left(row_times, anchor_time)
-        m = bisect.bisect_left(bar_times, anchor_time)
+        # A daily bar is final at the close the forecast is made on, so there it is included (timer.as_of_payload).
+        cut = bisect.bisect_right if h == timer.DAY else bisect.bisect_left
+        n, m = cut(row_times, anchor_time), cut(bar_times, anchor_time)
         history = {k: payload[k] for k in ('asset', 'asset_class', 'horizon_hours', 'band') if k in payload}
         history.update(columns=list(cols), rows=[v.copy() for v in rows[:n]],
                        bar_columns=['bar_utc', 'close'], bars=[list(b) for b in bars[:m]])
         if 'ohlcv' in payload:
             history.update(ohlcv_columns=list(payload['ohlcv_columns']),
-                           ohlcv=[list(b) for b in ohlcv[:bisect.bisect_left(ohlcv_times, anchor_time)]])
+                           ohlcv=[list(b) for b in ohlcv[:cut(ohlcv_times, anchor_time)]])
         # Decided when the anchor bar closes, as a forward seal is: an order trades the next h bars that open after it.
         history['decided_at_utc'] = (anchor_time + HOUR).strftime(timer.FMT)
         pred = checked_predict(model, history, anchor, lo, hi, target)
@@ -378,7 +379,7 @@ def evaluate(payload, model, end, points, warmup_days, fee_bps=None):
     moves = [(at, o['side'], o['take_profit']) for _, at, o in orders if o.get('take_profit') is not None]
     for row, at, order in orders:
         rolls = timer.rolls_after(order, at, moves) if order.get('roll_until') else ()
-        row['trade'] = compact_trade(timer.settle_trade(order, ohlcv, at, h, cost, rolls))
+        row['trade'] = compact_trade(timer.settle_trade(order, ohlcv, at, timer.bars_held(h), cost, rolls))
     traded_rows = [r for r in series if r.get('trade')]
     for r, t in zip(traded_rows, exposure_filter([r['trade'] for r in traded_rows])):
         r['trade'] = t
@@ -653,8 +654,7 @@ def forward_tick(args, model, key, digest, token):
         # Settled closes do not depend on the band, and a library band has no row for a target it did not seal.
         settled = timer.settle_ledger(args.ledger_dir, key, sym, receipts(sym, args.horizon, token) if band else p,
                                       horizon=args.horizon)
-        live = (timer.fetch_live_band(sym, token, band, args.horizon) if band
-                else timer.fetch_live_horizon_mcp(sym, token, args.horizon))
+        live = timer.fetch_live(sym, token, band, args.horizon)
         status = 'no_live_band'
         if live:
             # The timer hands the model the same as-of view as replay (timer.as_of_payload).
@@ -937,7 +937,7 @@ def snapshot(runs, ledger, files, demo=False, executions=None):
         for issue, s, t in pairs:
             h = issue.get('horizon_hours', 1)
             target = timer.parse_utc(issue['target_time_utc'])
-            if s and (last is None or target >= last + h * HOUR):
+            if s and (last is None or target >= last + timer.spacing(h)):
                 graded.append(s)
                 last = target
         # Every settled order counts in decision order, as in replay; a fill overlapping an earlier one is left out.
@@ -1065,8 +1065,7 @@ def dashboard_state(state):
     state['tracks'] = {k: v for k, v in state['tracks'].items() if k not in deleted}
     state['goals'] = {k: v for k, v in state['goals'].items() if k not in deleted}
     visible = set(state['tracks']) | {r['track'] for r in state['runs']}
-    for version in {k.split('@')[0].removesuffix('_h4') for k in deleted} - {
-            k.split('@')[0].removesuffix('_h4') for k in visible}:
+    for version in {workspace.version_of(k) for k in deleted} - {workspace.version_of(k) for k in visible}:
         state['notes'].pop(version, None)
     return state
 
@@ -1495,7 +1494,7 @@ def main(argv=None):
             p.add_argument('action', choices=('list', 'archive', 'restore', 'delete'))
             target = p.add_mutually_exclusive_group()
             target.add_argument('--run', help='A replay ID from manage list')
-            target.add_argument('--track', help='Exact track ID from manage list, including @band and _h4 if present')
+            target.add_argument('--track', help='Exact track ID from manage list, including @band and _h4 or _h24 if present')
             p.add_argument('--yes', action='store_true', help='Confirm this action (otherwise preview only)')
         if name not in ('connect', 'note', 'notes', 'settle', 'manage'):
             p.add_argument('--exec-dir', type=Path, default=Path('executions'),
@@ -1552,7 +1551,8 @@ def main(argv=None):
             p.add_argument('--model', type=Path, required=True)
         if name in ('eval', 'forward', 'settle'):
             p.add_argument('--assets', type=symbols, default=['BTC'])
-            p.add_argument('--horizon', type=int, choices=(1, 4), default=4)
+            p.add_argument('--horizon', type=int, choices=timer.HORIZONS, default=4,
+                           help='Hours: 1, 4, or 24 for stocks (one 4pm New York close to the next)')
         if name in ('eval', 'forward'):
             p.add_argument('--band', type=timer.band_id, help='Build against a band from PriceRanger\'s library '
                            '(GET /api/band-library) instead of the published baseline, e.g. pulse_qr. Its band '
@@ -1578,7 +1578,7 @@ def main(argv=None):
         if name == 'note':
             p.add_argument('message', help='Add a non-sensitive editor/agent milestone to the activity feed')
         if name == 'settle':
-            p.add_argument('--track', required=True, help='Model ID from forward output, without the _h4 suffix')
+            p.add_argument('--track', required=True, help='Model ID from forward output, without the _h4 or _h24 suffix')
     args = cli.parse_args(argv)
     if args.command == 'serve' and args.qiskit and not args.demo:
         cli.error('--qiskit requires --demo; use --model for eval and forward')

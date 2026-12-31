@@ -48,6 +48,8 @@ from pathlib import Path
 API_URL = os.environ.get('PRICERANGER_API_URL', 'https://priceranger.ai').rstrip('/')
 MCP_URL = os.environ.get('PRICERANGER_MCP_URL', 'https://priceranger.ai/mcp')
 TOKEN_ENV_VARS = ('PRICERANGER_TOKEN', 'PRICERANGER_API_TOKEN', 'PRICERANGER_MCP_TOKEN')
+DAY = 24                       # the daily stock range: one 4pm New York close to the next, one bar a trading day
+HORIZONS = (1, 4, DAY)
 BASELINE_BAND = 'baseline'     # the published band; every other id is a band from /api/band-library
 BAND_ID = re.compile(r'[a-z][a-z0-9_]{1,31}')
 FMT = '%Y-%m-%d %H:%M:%S'
@@ -58,6 +60,16 @@ OHLCV_COLUMNS = ['bar_utc', 'open', 'high', 'low', 'close', 'volume']
 # Cost per side when none is chosen: a retail taker fee on crypto, about half a spread on stocks and metals.
 DEFAULT_FEE_BPS = {'crypto': 25.0}
 OTHER_FEE_BPS = 2.0
+
+
+def bars_held(horizon: int) -> int:
+    """How many of the payload's bars one forecast spans: hourly bars, or one daily bar."""
+    return 1 if horizon == DAY else horizon
+
+
+def spacing(horizon: int) -> timedelta:
+    """How far apart two targets must be not to overlap. Two daily closes are 21 hours apart around a half day."""
+    return timedelta(hours=20 if horizon == DAY else horizon)
 
 
 def default_fee_bps(asset_class: str | None) -> float:
@@ -380,6 +392,14 @@ def fetch_live_h1_mcp(asset: str, token: str, mcp_url: str = MCP_URL) -> dict | 
     return fetch_live_horizon_mcp(asset, token, horizon=1, mcp_url=mcp_url)
 
 
+def fetch_live(asset: str, token: str, band: str | None, horizon: int = 1, base_url: str = API_URL,
+               mcp_url: str = MCP_URL) -> dict | None:
+    """The band a seal is made against: a library band or the daily range from REST, else the baseline from MCP."""
+    if band or horizon == DAY:
+        return fetch_live_band(asset, token, band or BASELINE_BAND, horizon=horizon, base_url=base_url)
+    return fetch_live_horizon_mcp(asset, token, horizon=horizon, mcp_url=mcp_url)
+
+
 def fetch_live_band(asset: str, token: str, band: str, horizon: int = 1, base_url: str = API_URL) -> dict | None:
     """A library band's sealed row for the hour in progress (GET /api/band-live): what a forward seal against that
     band is graded on. None until the band has been sealed for this hour; it follows the baseline by some minutes."""
@@ -397,7 +417,8 @@ def fetch_live_band(asset: str, token: str, band: str, horizon: int = 1, base_ur
     if (row.get('band') or {}).get('id') != band or not (row.get('target_bar_utc') and 0.0 < lo < anchor < hi):
         return None
     return {'horizon': int(horizon), 'target_utc': parse_utc(row['target_bar_utc']), 'anchor': anchor,
-            'band_lo': lo, 'band_hi': hi, 'made_at': row.get('issued_at_utc'), 'band': band}
+            'band_lo': lo, 'band_hi': hi, 'made_at': row.get('issued_at_utc'), 'band': None if band == BASELINE_BAND else band,
+            **({'anchor_utc': parse_utc(row['anchor_bar_utc'])} if row.get('anchor_bar_utc') else {})}
 
 
 def ledger_key(model_name: str, horizon: int = 1) -> str:
@@ -497,8 +518,12 @@ def as_of_payload(payload: dict, cutoff: str, decided_at: str | None = None) -> 
     """What a model may see for the anchor bar that opens at `cutoff` (a UTC bar-start string): receipt rows whose
     target is earlier, and close and OHLCV bars that opened earlier. `eval` and both forward runners hand a model this
     same view, so the anchor's own (possibly revised) bar and anything later never reach it. `decided_at_utc`, when
-    given, is when the order is decided: it trades the first `horizon_hours` bars that open after it."""
+    given, is when the order is decided: it trades the first `horizon_hours` bars that open after it.
+
+    A daily bar is final at the close the forecast is made on, so at a daily horizon the anchor's own day is included."""
     ti = payload['columns'].index('target_bar_utc')
+    if payload.get('horizon_hours') == DAY:
+        cutoff += '~'       # sorts after the stamp itself
     view = {k: payload[k] for k in ('asset', 'asset_class', 'columns', 'horizon_hours', 'bar_columns', 'band') if k in payload}
     view['rows'] = [list(r) for r in payload.get('rows', []) if r[ti] < cutoff]
     view['bars'] = [list(b) for b in payload.get('bars', []) if b[0] < cutoff]
@@ -530,8 +555,9 @@ def issue_sealed_forecast(
     h = max(1, int(horizon if horizon is not None else live_h1.get('horizon') or receipts_payload.get('horizon_hours') or 1))
     target_utc: datetime = live_h1['target_utc']
     target_end = target_utc + timedelta(hours=1)
-    # Seal within the first hour after the anchor bar closes (well before a multi-hour outcome prints).
-    seal_deadline = target_utc - timedelta(hours=h - 1) + timedelta(hours=1) - timedelta(seconds=CUTOFF_BUFFER_SECONDS)
+    # Seal within the first hour after the anchor bar closes (well before a multi-hour outcome prints), or two for a day.
+    anchor_utc = live_h1.get('anchor_utc') or target_utc - timedelta(hours=h)
+    seal_deadline = anchor_utc + timedelta(hours=3 if h == DAY else 2) - timedelta(seconds=CUTOFF_BUFFER_SECONDS)
     if now >= seal_deadline:
         return 'skipped_past_cutoff', None
 
@@ -547,7 +573,7 @@ def issue_sealed_forecast(
         verify_sealed(path)
         return 'already_sealed', path
 
-    view = as_of_payload(receipts_payload, (target_utc - timedelta(hours=h)).strftime(FMT), now.strftime(FMT))
+    view = as_of_payload(receipts_payload, anchor_utc.strftime(FMT), now.strftime(FMT))
     pred = model_mod.predict_live(
         view,
         live_h1['anchor'],
@@ -589,7 +615,7 @@ def issue_sealed_forecast(
         cost = default_fee_bps(receipts_payload.get('asset_class')) if fee_bps is None else float(fee_bps)
         if not math.isfinite(cost) or cost < 0:
             raise ValueError('fee_bps must be a non-negative number')
-        record.update(trade=trade, fee_bps_per_side=cost, hold_bars=h)
+        record.update(trade=trade, fee_bps_per_side=cost, hold_bars=bars_held(h))
     record = seal(record)
     with lifecycle_lock(ledger_dir):
         status = track_status(ledger_dir, key)
@@ -760,8 +786,7 @@ def run_cycle(args, model_name: str, model_mod, assets: list[str], token: str) -
             continue
         band = getattr(args, 'band', None)
         receipts = fetch_receipts(sym, token, base_url=args.api_url, horizon=h, band=band)
-        live = (fetch_live_band(sym, token, band, horizon=h, base_url=args.api_url) if band
-                else fetch_live_horizon_mcp(sym, token, horizon=h, mcp_url=args.mcp_url))
+        live = fetch_live(sym, token, band, h, args.api_url, args.mcp_url)
         if live is None:
             status = 'no_live_band'
             print(f'  {sym}: live +{h}h band unavailable (outside session hours or near close)')
@@ -781,10 +806,11 @@ def run_cycle(args, model_name: str, model_mod, assets: list[str], token: str) -
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description='Sealed 1h or 4h forward-grading timer against PriceRanger.')
+    parser = argparse.ArgumentParser(description='Sealed 1h, 4h or daily forward-grading timer against PriceRanger.')
     parser.add_argument('--model', default='tree', help='tree, neural, or path to your own Python model script')
     parser.add_argument('--assets', default='BTC,ETH,SOL', help='Comma-separated symbols to run forward')
-    parser.add_argument('--horizon', type=int, choices=(1, 4), default=1, help='Forecast horizon in hours (1 or 4)')
+    parser.add_argument('--horizon', type=int, choices=HORIZONS, default=1, help='Forecast horizon in hours: 1, 4, or 24 for '
+                        'stocks (one 4pm New York close to the next; run it between 4:25pm and 6pm New York)')
     parser.add_argument('--ledger-dir', type=Path, default=Path('./forward_ledger'), help='Where SHA-256 sealed receipts are saved')
     parser.add_argument('--watch', action='store_true', help='Keep running every --interval-minutes (default: one tick)')
     parser.add_argument('--interval-minutes', type=int, default=15, help='Polling cadence in --watch mode')
