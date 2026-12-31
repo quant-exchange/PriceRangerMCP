@@ -628,6 +628,8 @@ def opportunities(directory, seals, accounts):
                 continue
             seal = record.get('seal')
             account = record.get('account') or (next(iter(accounts)) if len(accounts) == 1 else None)
+            if account is None and not accounts and record.get('bot') == directory.name:
+                continue        # a new bot: its account is not known until its first order finishes
             if (record.get('bot') != directory.name or account not in ACCOUNTS or seal not in seals
                     or record.get('asset') != seals[seal]['issue']['asset']):
                 raise ValueError(f'{path.name}:{n}: bot, account, asset or seal mismatch')
