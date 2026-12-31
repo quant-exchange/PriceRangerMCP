@@ -33,7 +33,7 @@ The Lab opens a private page on your computer. If it doesn't open automatically,
 printed in the terminal. Everything in this demo is synthetic, including the account reports.
 Press **Ctrl+C** to stop the server and discard the temporary demo.
 
-![Model Lab: what needs you today, a searchable list of replays, then the selected model's score, coverage and a highlighted miss](docs/img/model_lab_step1_replay.webp)
+![Model Lab: what is running and what needs a look, then the models, and the selected replay's score, chart and latest miss](docs/img/model_lab_step1_replay.webp)
 
 *4-hour synthetic example. Regime quantiles caught 55 of 60 closes. The 8.62% improvement
 is a lower forecast score, not a trading return.*
@@ -54,13 +54,14 @@ and contact nothing.
 
 | What you want | In the dashboard | In the terminal |
 |---|---|---|
-| **What needs me today?** | **Today**, at the top | `today` |
+| **What is running, and what needs me?** | **Running now**, at the top | `today` |
 | **Give a new AI chat a memory** | **Copy AI brief** | `brief` |
-| **Is my forward test still running?** | **Today → All forward tests** | `today` |
+| **Is my forward test still running?** | Its card in **Running now** | `today` |
 | **Decide what counts as a pass** | **Forward test → Set finish line** | `goal set --track TRACK --days 28 --yes` |
 | **Ask another AI to break a model** | **Replay → Get a second opinion** | `review --run REPLAY_ID` |
 | **Compare two models fairly** | **Replay → Compare with** | `compare REPLAY_A REPLAY_B` |
-| **Survive a dead laptop** | A reminder in **Today** | `backup --to /path/on/another/device` |
+| **Call a model something readable** | **Replay → Rename** | `name my_model "Plain name" --about "What it does"` |
+| **Survive a dead laptop** | A reminder under **Needs a look** | `backup --to /path/on/another/device` |
 
 Put `python priceranger_lab.py` before each terminal command. `manage list` prints the IDs.
 
@@ -88,17 +89,17 @@ Put `python priceranger_lab.py` before each terminal command. `manage list` prin
 
 ## Three things to try
 
-1. **Learn what a good forecast looks like.** Choose **4 hours**, then **Models → Recent volatility**
-   against **Baseline**. Open **Notes** and read **Plain English**, then **The math**.
+1. **Learn what a good forecast looks like.** Choose **4 hours**, then **Models → Recent volatility**.
+   It is under **Did not pass**. Open **Notes** and read **Plain English**, then **The math**.
    A 90% band aims to contain about 9 out of 10
    future **closing prices**. It says nothing about the path between now and the close.
-2. **Challenge the model.** Select **Regime quantiles** on the same horizon. In **03 / Walk-forward
-   replay**, compare its interval score and coverage. Lower scores reward tighter ranges but
-   penalize misses. A replay pass needs a lower score than the benchmark **and** 88–92% coverage.
-   Use **Next miss** below the chart to see the actual close, how far outside it landed, and
-   what each range scored. A replay is not proof that the model will keep winning.
-3. **Check a bot assumption.** Open **Planner** and change **RT cost (bps)** from `2` to `10`
-   (0.02% to 0.10% for a round trip). Watch the break-even win rate rise while the forecast
+2. **Challenge the model.** Select **Regime quantiles** on the same horizon. Under **Replay**,
+   compare its score and how many closes landed inside. Tight ranges score better, and
+   misses cost. A replay pass needs a lower score than the benchmark **and** 88–92% coverage.
+   Use **Earlier miss** below the chart to see each close that got away, how far outside it landed, and
+   whether the band caught it. A replay is not proof that the model will keep winning.
+3. **Check a bot assumption.** Open **Planner** and change **Round-trip cost (bps)** from `2` to `10`
+   (0.02% to 0.10%). Watch **Must win** rise while the forecast
    stays the same. The planner uses simulated fills. To check actual fees and slippage, compare
    [your bot's own reports with its sealed forecasts](#the-full-feedback-loop-from-model-to-market-and-back).
 
@@ -249,21 +250,25 @@ graded), [`lab_quantile.md`](lab_quantile.md) (regime quantiles) and [`lab_trend
   normally moves over the next 1H or 4H based on current volatility. If your model can't beat this
   simple benchmark, it has no forecasting edge.
 - **Your Candidate Model (blue band):** Every time you or your LLM edits a Python model and runs
-  `eval`, Model Lab records a new attempt in **02 / Iterations** with its file SHA-256 hash.
-  Search by model, note, family, version or benchmark within the current asset and forecast length.
-  Search narrows the list; select a row to change the replay. Expand **Scores, version & comparison**
-  for the raw scores and a comparison when an older replay has identical receipts.
-- **Model badges:** The illustration at the top of each attempt identifies the candidate, not
-  the band it is trying to beat. Select a row to learn how that family works. Untagged attempts,
-  including older runs, use a labeled guess from the model filename or show **Custom**.
+  `eval`, Model Lab adds a replay under **Models**, grouped by where the model stands: in a forward
+  test, passed, did not pass, or a trading rule. Search by name, model type, version or band. Select one to
+  see it. **Full scores and version** holds the raw scores, the file's SHA-256 hash and the note you saved.
+- **Names:** A short `--note` becomes the replay's title. Without one, or with a long one, the Lab uses the file
+  name as words (`my_model` shows as “My model”) and puts the note underneath. **Rename** changes it for every
+  version of that file. Names live in `lab_runs/names.json`, apart from the evidence, so a better name never
+  rewrites a record. If a model went into a forward test as another file, say so with
+  `name my_model "Plain name" --forward TRACK`, and its replay links to that test.
+- **Model badges:** The illustration identifies the kind of model, not the band it is trying to beat.
+  Select a replay to learn how that kind works. Without a label the Lab guesses from the file name and says
+  so, or shows no badge.
   In a new model, set `MODEL_FAMILY = "tree"` at module level to declare the family explicitly.
   Choices: `tree`, `neural`, `quantum` (simulation), `quantum_hybrid`, `ml`, `statistical`,
   `rules`, `ensemble`, `custom`. Like any edit to a model file, this starts a new model hash.
-- **Two rules to earn a `REPLAY PASS`** ([a pass is not an edge](#pass-is-not-an-edge)):
-  1. **Lower Winkler 90% Interval Score (`vs band > 0%`):** rewards tight bands, heavily penalizes
+- **Two rules to pass a replay** ([a pass is not an edge](#pass-is-not-an-edge)):
+  1. **A better score than the band** (a lower Winkler 90% interval score): rewards tight bands, heavily penalizes
      misses (crimson dots on the chart).
-  2. **Realized Coverage inside `88%–92%`:** a narrow band that misses 20% of the time is marked
-     **`MISS`**, preventing fake "wins."
+  2. **88–92% of closes inside:** a narrow band that misses 20% of the time does not pass,
+     which prevents fake "wins."
 
 #### PASS is not an edge
 
@@ -272,7 +277,7 @@ before the outcome and then graded. The Lab keeps the two apart:
 
 | You see | What it means |
 |---|---|
-| **REPLAY PASS · Edge unknown** | It beat the benchmark on past data. Worth a forward test, nothing more. |
+| **Passed the replay. Edge unknown.** | It beat the benchmark on past data. Worth a forward test, nothing more. |
 | **Better on 14 of 30 days. That could easily be luck.** | A few good days made the score. Shown beside every replay. Days a model kept the band count as ties, not losses. |
 | **NO EDGE YET** | A forward test is running. The checklist shows what is still missing. |
 | **FORECAST EDGE** | Sealed forecasts beat the benchmark for 10+ days, too steadily for luck given every attempt you made, with 88–92% of closes inside. Better ranges, not a profit. |
@@ -297,20 +302,20 @@ evidence is a finish line you set before the test. Demo data can never earn a ba
 
 #### Keep your workspace tidy
 
-In **02 / Iterations**, use **Archive** or **Delete** directly on a replay, or **Restore**
-in Archived. You don't need to select the row first. Each action asks for confirmation and
-explains what happens to new forecasts. A replay includes all its assets.
+Under **Models**, select a replay to **Archive** or **Delete** it, or to **Restore** it in Archived. Each action
+asks first and says what happens to new forecasts. A replay includes all its assets. When forward tests have
+been stopped for over a week, **Needs a look** offers to archive them all at once.
 
-For a whole **track** (one version, benchmark and horizon across all assets), use **Manage
-linked track** or the buttons in **04 / Forward clock**, including for tracks with no replay.
-**Pause track** archives the track and its replays. Choose **Show paused tracks → Resume track**
-to restore them. Switching between Active and Archived changes both panels.
+For a whole **forward test** (a *track*: one version, band and horizon across all assets), open **Forward test →
+Pause or retire this test**. That works for tests with no replay too. Pausing archives the test and its replays.
+Choose **Show archived tests → Resume this test** to restore them. Switching between Active and Archived
+changes both panels.
 
 - **Archive** keeps the results available in Archived. The last active replay pauses new
   seals on its track. If another active replay shares it, the clock stays active.
-- **Restore** or **Resume track** allows the next eligible forecast from an updated watcher.
+- **Restore** or **Resume this test** allows the next eligible forecast from an updated watcher.
   This does not launch a process, backfill skipped hours, reset a score or rewrite a seal.
-- **Delete** permanently removes the replay from the dashboard, not the disk. **Retire track**
+- **Delete** permanently removes the replay from the dashboard, not the disk. **Retire it for good**
   or deleting its last remaining replay retires that exact track permanently. If only archived
   siblings remain, the track stays paused. Deleted replays cannot be restored. Use Archive if unsure.
 - Saved results, checksums, source files and account reports are not erased. `proof` still counts
@@ -319,8 +324,9 @@ to restore them. Switching between Active and Archived changes both panels.
 
 **Update and restart older watchers first.** An old process or a separate copy of the timer cannot
 honor these controls until updated. Use the same `--runs-dir` and `--ledger-dir` across commands.
-Standalone timer tracks use the filename, not a version hash. Manage those separately in 04;
-the Lab never guesses which replay they belong to.
+Standalone timer tracks use the filename, not a version hash. Manage those
+separately under **Forward test**. The Lab links one to a replay only when the file name matches, or when
+you say so with `name --forward`.
 
 ```bash
 python priceranger_lab.py manage list
@@ -336,22 +342,22 @@ Track IDs include `@band` and `_h4` when applicable. The state file is
 
 ### Step 2: Test costs, entries and stops in the Planner
 
-![Planner settings, simulated price ladder and side-by-side replay results for the model and benchmark](docs/img/model_lab_step2_planner.webp)
+![Planner settings, the plan as a price ladder and steps, and how it did in the replay for the model and the band](docs/img/model_lab_step2_planner.webp)
 
 **A forecast can pass while a strategy loses.** In this 4-hour synthetic example, Regime
 quantiles passed the forecast checks. But only **16 of 60** simulated entries filled, and
 **18.75%** of those won, below the median **89.40%** needed to break even.
 
-Open **Planner** (06 / Strategy). Change one setting at a time:
+Open **Planner**. Change one setting at a time:
 
 | Setting | What to watch |
 | --- | --- |
-| Side and ROI goal | The ladder shows the direction and target move before costs. |
-| Entry and Stop-out | Compare market vs. limit entries. Check fills, cancellations and stop-outs. |
-| RT cost (bps) | Raise round-trip costs from 2 to 10 basis points. Compare break-even win rate and average net per trade. |
-| Max DD budget (%) | See how the sizing estimate splits a drawdown budget across five consecutive stops. This is not a loss guarantee. |
+| Side and Profit target | The ladder shows the direction and the target before costs. |
+| Entry and Stop | Compare entering right away with a limit. Check what filled, what never did and what was stopped out. |
+| Round-trip cost (bps) | Raise it from 2 to 10 basis points. Compare **Must win** and the average trade after costs. |
+| Most you accept losing (%) | See the largest size that keeps five losses in a row within it. This is not a loss guarantee. |
 
-Read **Model** and **Benchmark** side by side under the same assumptions. The planner
+Read **Model** and **Band** side by side under the same assumptions. The planner
 estimates fills from closing prices, not actual executions. Changing settings never
 places orders, changes the forecast score or rewrites a seal.
 
@@ -359,14 +365,14 @@ places orders, changes the forecast score or rewrites a seal.
 
 ### Step 3: Seal Predictions on the Local SHA-256 Forward Clock
 
-![Forward clock with a finish line in progress, a settled synthetic forecast and track controls](docs/img/model_lab_step3_clock.webp)
+![A forward test with a finish line in progress, the checks an edge needs, and one graded synthetic forecast](docs/img/model_lab_step3_clock.webp)
 
 *One settled 1-hour synthetic forecast (`SIM`), day 1 of a 10-day finish line. Not proof of a market edge.*
 
 Open **Forward test** to see when the forecast was recorded and how it settled.
-**Pause track** stops new seals for the linked model version, benchmark and horizon.
-**Resume track** allows the next eligible forecast from an updated watcher.
-**Retire track** is permanent. [See what happens to linked replays](#keep-your-workspace-tidy).
+**Pause this test** stops new seals for that model version, band and horizon.
+**Resume this test** allows the next eligible forecast from an updated watcher.
+**Retire it for good** is permanent. [See what happens to linked replays](#keep-your-workspace-tidy).
 
 Once a model clears historical replay, put it on the **Local SHA-256 Forward Clock**:
 - Before the next 1H or 4H bar closes, Model Lab writes a **write-once JSON seal** with a 64-char
@@ -491,7 +497,7 @@ forecast-only example in Step 3, this model also records a simulated strategy re
 *Shown with the demo's synthetic paper bot.*
 
 The forward clock settles a sealed trade on hourly bars; a real account fills it at real prices and real fees.
-**Section 05** joins the two trade by trade for any bot you run yourself: whether both filled, entry slippage
+**Trades** joins the two trade by trade for any bot you run yourself: whether both filled, entry slippage
 against the sealed limit, fees actual against sealed, and the shortfall between the clock's net and your
 account's. Model Lab only reads your account. The bot that places the orders is yours to build and run: see
 [The Full Feedback Loop](#the-full-feedback-loop-from-model-to-market-and-back),
@@ -523,12 +529,12 @@ flowchart LR
   E -. "what happened: alpaca sync or exec ingest" .-> F
 ```
 
-![Data and workflow: connection, model, replay, seals, forward proof and optional account evidence](docs/img/model_lab_loop.webp)
+![From idea to proof in six steps: connect, build, replay, seal, prove and optional trades](docs/img/model_lab_loop.webp)
 
 *Shown with synthetic forecast data.*
 
-**Open Data & workflow** for sources, activity and the full loop. It follows the selected replay or the track picked in panel 04, on the current
-asset and horizon. A step lights up once its evidence exists: mint when it favours the model, red when it does
+Open **Connection & your next step** for your data connection, recent activity and the full loop. It follows the selected
+replay or the forward test you picked, on the current asset and horizon. A step lights up once its evidence exists: mint when it favours the model, red when it does
 not, amber while it waits on time or fills. A model that returns trades is judged on its trades, an interval model
 on its intervals. Select a step to jump to its evidence. Account reporting is optional.
 
@@ -536,10 +542,10 @@ on its intervals. Select a step to jump to its evidence. Account reporting is op
 |---|---|---|
 | **1 · Connect** | REST and MCP both answer for your token (the demo uses simulated data) | `connect` |
 | **2 · Build** | The model behind the track has at least one `eval` attempt | `eval --model your_model.py ...` |
-| **3 · Replay** | Selected replay (or the latest matching one for another track): `REPLAY PASS`/`MISS` for a band, net per trade for a trade model. Never proof of an edge | `eval` |
+| **3 · Replay** | Selected replay (or the latest matching one for another track): passed or not for a band, after-cost result per trade for a trade model. Never proof of an edge | `eval` |
 | **4 · Seal** | Forecasts (and orders) are sealed in `forward_ledger/<track>/` before their deadline | `forward --watch` |
 | **5 · Prove** | Sealed issues have settled and are graded by UTC day. Turns green only with an [edge badge](#pass-is-not-an-edge) | The clock settles each seal |
-| **6 · Accounts** | An account order names one of the track's seals (`client_order_id` `pr-<seal>-entry`, or `seal` in a report) | Your bot, then `alpaca --bot NAME` or `exec ingest` |
+| **6 · Trades** | An account order names one of the track's seals (`client_order_id` `pr-<seal>-entry`, or `seal` in a report) | Your bot, then `alpaca --bot NAME` or `exec ingest` |
 
 When all six have evidence, the strip reads as one line from seal to account: how many were sealed, settled and
 traded, the fill agreement, entry slippage, shortfall against the clock and net per trade.
@@ -617,7 +623,7 @@ cannot answer at all (not enough history, an asset it does not cover), say so in
 `"fallback_short_history"`) or set `fallback: true`: those count as fallbacks, and a high count means
 the run measured little. Deliberately returning the published band is not a fallback, because a model
 that keeps the band and decides the trade instead is a legitimate design. That case is reported as
-`SAME AS BAND`, and a run where every row is unchanged says so rather than leaving a 0.00% tie to be
+**Range left unchanged**, and a run where every row is unchanged says so rather than leaving a 0.00% tie to be
 read as a result.
 
 Every model also ships a notes file beside it, `my_first_model.md`, with two sections:
@@ -673,7 +679,7 @@ files, *any* LLM can:
 1. Log its hypothesis (`priceranger_lab.py note "..."`)
 2. Edit your local `.py` model file
 3. Grade it strictly out of sample (`priceranger_lab.py eval ...`)
-4. Inspect the misses & regime diagnostics and iterate live while you watch the dashboard update
+4. Inspect the misses and iterate live while you watch the dashboard update
 
 ### 3. Connect Your Member Token (Live 72 Assets)
 
@@ -728,8 +734,8 @@ python priceranger_lab.py proof
 
 Full rules, leakage guardrails, and file schemas are documented in [`LLM_PROMPT.md`](LLM_PROMPT.md).
 
-**Data & workflow** follows a model track through Connect, Build, Replay, Seal,
-Prove and optional Accounts: see
+**Connection & your next step** follows a model through Connect, Build, Replay, Seal,
+Prove and optional Trades: see
 [The Full Feedback Loop](#the-full-feedback-loop-from-model-to-market-and-back).
 
 ### 5. Close the Loop: Paper and Live Accounts (Alpaca First, Any Venue)
@@ -770,9 +776,11 @@ ledger, saved replays or seals. The default sync revisits recent days for late c
 - An optional `--crypto-fee-bps` estimate is never a substitute for posted charges. Use one bot
   folder per account. Treat the activity file as private, just like the order ledger.
 
-**Participation in 05 / Accounts.** Attempted means a reported entry, not necessarily a fill.
-Unfilled entries are distinct from skipped opportunities. A partially filled entry can also be a
-completed trade. Eligible, skipped and deferred counts require the bot's decision log; a dash means
+**Reading Trades.** Each account leads with its finished trades **before fees**, because brokers can take days to
+confirm a fee or never report one. It switches to **after fees** only when every fee is confirmed, and only
+those trades count as proof. **Fills, fees and skipped trades** has the rest. *Tried* means a reported entry,
+not necessarily a fill. Unfilled entries are distinct from skipped chances. A partly filled entry can also be a
+finished trade. The chances, skipped and put-off counts require the bot's decision log; a dash means
 unknown, not zero. The Lab never infers eligibility from the full forecast history.
 
 Optionally provide `executions/<bot>/opportunities.jsonl`, one JSON record per decision, with

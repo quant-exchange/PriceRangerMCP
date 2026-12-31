@@ -498,6 +498,7 @@ def build_trades(events, posted=None):
             sign = 1 if trade['side'] == 'long' else -1
             entry_notional, exit_notional = entry_price * entry_qty, exit_price * exit_qty
             trade['gross_bps'] = sign * (exit_price / entry_price - 1.0) * 1e4
+            trade['gross_usd'] = trade['gross_bps'] * entry_notional / 1e4
             reconcile_fees(trade, all_fills, posted or {}, in_kind)
             trade['net_bps'] = trade['fee_bps_per_side'] = None
             if trade['fee_status'] == 'confirmed':
@@ -566,6 +567,10 @@ def summarize(trades, proof, verdict):
            if closed and all('net_usd' in t for t in closed) else None,
            'unfilled': sum(t['status'] == 'unfilled' for t in trades),
            'working': sum(t['status'] == 'working' for t in trades),
+           # Every closed trade, whether or not its fee is known: what the prices alone made. Never used as proof.
+           'before_fees_usd': sum(t['gross_usd'] for t in completed) if completed else None,
+           'before_fees_bps': mean(t['gross_bps'] for t in completed),
+           'before_fees_wins': sum(t['gross_bps'] > 0 for t in completed),
            'win_pct': 100 * statistics.fmean(t['net_bps'] > 0 for t in closed) if closed else None,
            'mean_net_bps': mean(t['net_bps'] for t in closed),
            'total_net_pct': sum(t['net_bps'] for t in closed) / 100 if closed else None,
@@ -712,9 +717,11 @@ def reconcile_bot(root, name, seals, proof, verdict, errors):
             'unknown_seals': sum(t['link'] == 'unknown_seal' for t in mine)}
     keep = ('trade_id', 'account', 'venue', 'asset', 'side', 'status', 'link', 'track', 'opened_at', 'closed_at',
             'entry_price', 'exit_price', 'net_bps', 'fee_bps_per_side', 'fill_agreement', 'entry_slippage_bps',
-            'shortfall_bps', 'clock_net_bps', 'exit_reason', 'problems', 'fee_status', 'net_usd', 'partial_entry')
+            'shortfall_bps', 'clock_net_bps', 'exit_reason', 'problems', 'fee_status', 'net_usd', 'gross_usd', 'gross_bps',
+            'partial_entry')
     result = {'events': len(events), 'rejected': rejected, 'inbox_pending_bytes': max(0, pending),
               'intact': problem is None, 'accounts': accounts,
-              'recent': [{k: t.get(k) for k in keep} for t in trades[-10:][::-1]]}
+              'recent': [{k: t.get(k) for k in keep} for t in trades[-10:][::-1]],
+              'filled': [{k: t.get(k) for k in keep} for t in [t for t in trades if t['status'] != 'unfilled'][-10:][::-1]]}
     json.dumps(result, allow_nan=False)   # anything non-finite is reported as this bot's error, not served
     return result

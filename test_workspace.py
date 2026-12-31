@@ -1,6 +1,7 @@
 """The solo workflow: test health, finish lines, the text written for an AI, comparisons and backups."""
 import argparse
 import contextlib
+import gzip
 import io
 import json
 import re
@@ -68,7 +69,8 @@ class HealthTests(unittest.TestCase):
         self.assertEqual(ws.test_health(recent, beat(now - HOUR, watch=False), now)['state'], 'manual')
         self.assertEqual(ws.test_health(recent, beat(now - 3 * HOUR), now)['state'], 'running')  # another runner took over
         stuck = beat(now, assets={'BTC': {'status': 'no_live_band'}})
-        self.assertEqual(ws.test_health([clock('BTC', now - 9 * HOUR)], stuck, now)['state'], 'stuck')
+        health = ws.test_health([clock('BTC', now - 9 * HOUR)], stuck, now)
+        self.assertEqual((health['state'], health['why']), ('stuck', 'It is running, but its live data is not ready.'))
 
     def test_a_crashed_watcher_leaves_its_reason(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -211,6 +213,36 @@ class GoalTests(unittest.TestCase):
                 ws.goals(ledger)
 
 
+class NameTests(unittest.TestCase):
+    @staticmethod
+    def identified(book, *runs, tracks=()):
+        state = {'runs': [{'model': m, 'track': t, 'note': note, 'at': str(i)} for i, (m, t, note) in enumerate(runs)],
+                 'tracks': {t: {'graded': n, 'status': status} for t, n, status in tracks}}
+        return ws.identify(state, book)
+
+    def test_a_note_is_a_title_only_when_it_reads_like_one(self):
+        track = 'btc_two_sided_qr-' + '0' * 12
+        for note, title, about in [
+            ('Gold, both sides', 'Gold, both sides', ''),
+            ('', 'BTC two sided QR', ''),
+            ('See notes/plan.md', 'BTC two sided QR', 'See notes/plan.md'),
+            ('Run 2026-01-02', 'BTC two sided QR', 'Run 2026-01-02'),
+            ('btc_two_sided_qr: again', 'BTC two sided QR', 'btc_two_sided_qr: again'),
+            ('long ' * 20, 'BTC two sided QR', 'long ' * 20)]:
+            run = self.identified({}, ('btc_two_sided_qr', track, note))['runs'][0]
+            self.assertEqual((run['title'], run['about']), (title, about))
+
+    def test_a_replay_points_at_the_forward_test_of_the_same_model(self):
+        old, new, other = 'm-' + 'a' * 12, 'm-' + 'b' * 12, 'n-' + 'c' * 12
+        runs = [('m', old, ''), ('n', other, '')]
+        names = self.identified({}, *runs, tracks=[(new, 5, 'active'), (old + '_h4', 9, 'active')])['names']
+        self.assertEqual((names[old]['forward'], names[other]['forward']), (new, None), 'same model and horizon')
+        self.assertEqual((names[old]['version'], names[new]['version'], names[old]['versions']), (1, 2, 2))
+        names = self.identified({'n': {'forward': new}, 'm': {'forward': 'none'}}, *runs, tracks=[(new, 5, 'active')])['names']
+        self.assertEqual((names[old]['forward'], names[other]['forward']), (None, new), 'names.json decides')
+        self.assertIsNone(self.identified({}, *runs, tracks=[(new, 5, 'deleted')])['names'][old]['forward'])
+
+
 class DemoWorkspaceTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -239,7 +271,7 @@ class DemoWorkspaceTests(unittest.TestCase):
         self.assertIn('ange too narrow', brief)
         self.assertIn('Hypothesis: overnight ranges are too wide', brief)
         self.assertIn('never tested forward', brief)
-        self.assertIn('REPLAY PASS (edge unknown)', brief)
+        self.assertIn('passed its replay (edge unknown)', brief)
         self.assertFalse(any(t['edge'] and t['edge']['earned'] for t in ws.today(self.state, self.args.ledger_dir, self.args.runs_dir)['tests']))
         review = self.run_cli('review', '--run', miss['id'])
         self.assertIn(miss['model_sha256'][:12], review)
@@ -282,7 +314,14 @@ class DemoWorkspaceTests(unittest.TestCase):
                         pass
                     self.assertTrue(read('today')['tests'])
                     self.assertIn('Model Lab brief', read('brief')['text'])
-                    for bad in ('review?run=../x', 'compare?a=1&b=2', 'compare'):
+                    # Prices are read one replay at a time, so the page never carries every replay's rows.
+                    run = read('state')['runs'][-1]
+                    self.assertNotIn('series', run['assets']['SIM'])
+                    rows = read(f'rows?run={run["id"]}&asset=SIM')
+                    self.assertEqual((len(rows), rows[0]['target']), (run['assets']['SIM']['summary']['n'], run['assets']['SIM']['span'][0]))
+                    with urlopen(Request(base + 'state', headers={'Accept-Encoding': 'gzip'}), timeout=10) as answer:
+                        self.assertEqual(json.loads(gzip.decompress(answer.read())), read('state'))
+                    for bad in ('review?run=../x', 'compare?a=1&b=2', 'compare', 'rows', f'rows?run={run["id"]}&asset=../x'):
                         with self.assertRaises(HTTPError) as refused:
                             read(bad)
                         self.assertEqual(refused.exception.code, 400)
@@ -308,6 +347,25 @@ class DemoWorkspaceTests(unittest.TestCase):
                         self.assertIn(track, [w['track'] for w in after['waiting']])
                 finally:
                     server.terminate()
+
+    def test_a_plain_name_shows_everywhere_and_never_touches_the_evidence(self):
+        history = (self.args.runs_dir / 'history.jsonl').read_bytes()
+        self.addCleanup((self.args.runs_dir / ws.NAMES).unlink, missing_ok=True)
+        named = json.loads(self.run_cli('name', 'lab_quantile', ' Calm or  busy ', '--about', 'Sizes the range from similar hours.'))
+        self.assertEqual(named['name'], 'Calm or busy')
+        self.run_cli('name', 'lab_quantile', 'Calm or busy market')    # a new name keeps what the model is about
+        state = lab.dashboard_state(lab.load_state(self.args))
+        for run in state['runs']:
+            if run['model'] == 'lab_quantile':
+                self.assertEqual((run['title'], run['about']), ('Calm or busy market', 'Sizes the range from similar hours.'))
+        self.assertIn('"Calm or busy market"', self.run_cli('brief'))
+        self.assertEqual((self.args.runs_dir / 'history.jsonl').read_bytes(), history)
+        for bad in (('nope', 'x'), ('lab_quantile', 'x' * 61), ('lab_quantile', 'x', '--forward', 'nope')):
+            with self.assertRaises(SystemExit):
+                self.run_cli('name', *bad)
+        self.assertEqual(json.loads(self.run_cli('name', 'lab_quantile', ''))['name'], 'Quantile')
+        (self.args.runs_dir / ws.NAMES).write_text('[]')
+        self.assertIn(ws.NAMES, lab.load_state(self.args)['errors'][0], 'a damaged names file is reported, not fatal')
 
     def test_a_backup_round_trip_is_complete_and_refuses_damage(self):
         with tempfile.TemporaryDirectory() as tmp:

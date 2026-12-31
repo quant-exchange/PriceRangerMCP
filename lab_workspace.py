@@ -121,6 +121,11 @@ def seal_state(kind, last, horizon, now):
     return 'running' if market_open(kind, now.replace(minute=0, second=0, microsecond=0)) else 'closed'
 
 
+ANSWERS = {'no_live_band': 'its live data is not ready', 'already_sealed': 'the current forecast is already sealed',
+           'skipped_past_cutoff': 'it started too late to seal', 'skipped_missed_deadline': 'it finished after the deadline',
+           'sealed': 'its last check did seal'}
+
+
 def test_health(clocks, beat, now, archived=False, demo=False):
     """One forward test's state. A runner's heartbeat is direct evidence; without one (an older runner, or a copy of
     the timer) the newest seals decide."""
@@ -147,8 +152,8 @@ def test_health(clocks, beat, now, archived=False, demo=False):
         return {**out, 'state': 'running', 'why': '' if states else 'No forecast sealed yet.'}
     if 'stopped' in found:
         if alive:
-            answers = sorted({v['status'] for v in seen.values() if v.get('status')})
-            return {**out, 'state': 'stuck', 'why': f'Running, but nothing sealed lately ({", ".join(answers) or "no answer"}).'}
+            answers = sorted({ANSWERS.get(v['status'], v['status']) for v in seen.values() if v.get('status')})
+            return {**out, 'state': 'stuck', 'why': f'It is running, but {"; ".join(answers) or "has not answered yet"}.'}
         return {**out, 'state': 'stopped', 'why': 'No new forecasts while its market was open.'}
     return {**out, 'state': 'closed' if found else 'manual', 'why': '' if found else 'Nothing sealed yet.'}
 
@@ -287,8 +292,8 @@ def edge(kind, proof, coverage=None, goal=None, demo=False):
                + (' (or its finish line, passed)' if finish == 'passed' and t < bar else ''), steady)]
     if kind == 'trading':
         net, gross, rode = proof['mean_net_bps'], proof['mean_gross_bps'], proof['exposure_bps']
-        checks += [('Profit per trade after costs', 'no fills yet' if net is None else f'{net:+.1f} bps', net is not None and net > 0),
-                   ('More than the market moving its way', 'no fills yet' if gross is None else f'{gross - rode:+.1f} bps',
+        checks += [('Profit per trade after costs', 'no fills yet' if net is None else f'{net / 100:+.2f}%', net is not None and net > 0),
+                   ('More than the market moving its way', 'no fills yet' if gross is None else f'{(gross - rode) / 100:+.2f}%',
                     gross is not None and gross > rode)]
     else:
         checks.append(('Closes inside the range', 'none yet' if coverage is None else f'{coverage:.1f}%, needs {COVERAGE[0]}-{COVERAGE[1]}%',
@@ -367,7 +372,7 @@ def goal_result(goal, days, now):
     if goal['measure'] == 'trades':
         values = [statistics.fmean(d['net']) for _, d in used]
         size = statistics.fmean(v for _, d in used for v in d['net'])
-        checks = [('Net per trade after costs', f'{size:+.1f} bps', size > 0 and size >= goal['min_improvement'])]
+        checks = [('Net per trade after costs', f'{size / 100:+.2f}%', size > 0 and size >= goal['min_improvement'])]
     else:
         values = [100 * (1 - d['model'] / d['band']) for _, d in used if d['band'] > 0]
         size = 100 * (1 - sum(d['model'] for _, d in used) / sum(d['band'] for _, d in used))
@@ -386,17 +391,138 @@ def judge(goal, now, demo=False):
     return goal and goal_result(goal['goal'], goal['days'], when(goal['goal']['set_at']) + DAY if demo else now)
 
 
-# ---- Today --------------------------------------------------------------------------------------------------------
+# ---- Plain names --------------------------------------------------------------------------------------------------
 
-def slim(state):
-    """The state without per-row series: enough for Today and the text written for an AI."""
-    return {**state, 'runs': [{**r, 'assets': {a: {k: v for k, v in x.items() if k != 'series'}
-                                              for a, x in r['assets'].items()}} for r in state['runs']]}
+NAMES = 'names.json'
+NAME_LIMITS = {'name': 60, 'about': 280, 'forward': 200}
+KNOWN = {'pulse_qr': 'Pulse-QR'}
+UPPER = {'aci', 'avax', 'bnb', 'btc', 'doge', 'dot', 'eth', 'ewma', 'gru', 'har', 'iv', 'lstm', 'ltc', 'nvda', 'qr', 'sol', 'spy',
+         'xag', 'xau', 'xrp'}
+
+
+def model_of(track):
+    """The model's file name: my_model-0123456789ab@pulse_qr_h4 -> my_model."""
+    return re.sub(r'-[0-9a-f]{12}$', '', version_of(track))
+
+
+def plain(model):
+    """A file or band name as words: btc_two_sided_qr -> BTC two sided QR."""
+    if model in KNOWN:
+        return KNOWN[model]
+    words = [w.upper() if w in UPPER or re.fullmatch(r'\d+h', w) else w for w in re.sub(r'^lab_', '', model).split('_') if w]
+    text = ' '.join(words) or model
+    return text[0].upper() + text[1:]
+
+
+def check_names(book):
+    if not isinstance(book, dict):
+        raise ValueError(f'{NAMES} must hold one entry per model')
+    for model, entry in book.items():
+        if not isinstance(entry, dict) or not set(entry) <= set(NAME_LIMITS):
+            raise ValueError(f'{NAMES}: {model} can have only {", ".join(NAME_LIMITS)}')
+        for key, text in entry.items():
+            if not isinstance(text, str) or not text.strip() or len(text) > NAME_LIMITS[key]:
+                raise ValueError(f'{NAMES}: {model} needs a {key} of 1 to {NAME_LIMITS[key]} characters')
+    return book
+
+
+def names(runs_dir):
+    """What to call each model on the page, kept apart from the evidence so a better name never rewrites a record."""
+    try:
+        return check_names(json.loads((runs_dir / NAMES).read_text(encoding='utf-8')))
+    except FileNotFoundError:
+        return {}
+
+
+def rename(runs_dir, model, name=None, about=None, forward=None):
+    """Name one model file (all its versions). Without a name it goes back to its automatic one."""
+    book = names(runs_dir)
+    book.pop(model, None)
+    if name:
+        book[model] = {k: ' '.join(v.split()) for k, v in (('name', name), ('about', about), ('forward', forward)) if v}
+    data = json.dumps(check_names(book), indent=1, sort_keys=True, ensure_ascii=False)
+    runs_dir.mkdir(parents=True, exist_ok=True)
+    tmp = runs_dir / f'.{NAMES}.{uuid.uuid4().hex[:8]}'
+    try:
+        tmp.write_text(data + '\n', encoding='utf-8')
+        os.replace(tmp, runs_dir / NAMES)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return book.get(model, {})
+
+
+def entry(book, track):
+    """What names.json says about a track. An entry for one version or one track adds to its model's."""
+    return {k: v for key in (model_of(track), version_of(track), track) for k, v in book.get(key, {}).items()}
 
 
 def title(state, track):
-    run = next((r for r in reversed(state['runs']) if r['track'] == track), None)
-    return (run and run['note']) or track
+    return (state['names'].get(track) or {}).get('title') or entry(state['book'], track).get('name') or plain(model_of(track))
+
+
+def about(state, track):
+    return (state['names'].get(track) or {}).get('about') or entry(state['book'], track).get('about', '')
+
+
+def readable(note):
+    """A note short enough to be a title, and written for a person: no path, date stamp or file name."""
+    return bool(note) and len(note) <= 60 and not re.search(r'[/\\]|\.md\b|\d{4}-\d\d-\d\d|\w_\w', note)
+
+
+def identify(state, book):
+    """Add a plain title to every replay and forward test, number each model's versions, and point a replay at the
+    forward test of the same model when that runs as another version or under another name."""
+    versions = defaultdict(list)    # a version with a name of its own needs no number
+    for track in [r['track'] for r in state['runs']] + sorted(state['tracks']):
+        version = version_of(track)
+        if version != model_of(track) and 'name' not in book.get(version, {}) and version not in versions[model_of(track)]:
+            versions[model_of(track)].append(version)
+
+    live = {track: x for track, x in state['tracks'].items() if x['status'] != 'deleted'}
+    latest = {}
+    for run in state['runs']:
+        known = entry(book, run['track'])
+        short = readable(run['note'])
+        run['title'] = known.get('name') or (run['note'] if short else plain(run['model']))
+        run['about'] = known.get('about') or ('' if short else run['note'])
+        latest[run['track']] = run
+    state['book'], state['names'] = book, {}
+    for track in latest.keys() | state['tracks'].keys():
+        known, run, version = entry(book, track), latest.get(track, {}), version_of(track)
+        others = [t for t in live if model_of(t) == model_of(track) and horizon_of(t) == horizon_of(track)]
+        chosen = known.get('forward')    # a track, or "none" when a namesake is a different idea
+        elsewhere = chosen if chosen in live else None if chosen == 'none' else max(
+            others, key=lambda t: (live[t]['graded'], t), default=None)
+        numbered = versions[model_of(track)]
+        state['names'][track] = {
+            'title': run.get('title') or known.get('name') or plain(model_of(track)), 'about': run.get('about') or known.get('about', ''),
+            'version': numbered.index(version) + 1 if version in numbered else None, 'versions': len(numbered),
+            'forward': None if track in state['tracks'] else elsewhere}
+    bands = {x['band'] for x in [*state['runs'], *state['tracks'].values()] if x.get('band')}
+    state['bands'] = {band: book.get(band, {}).get('name') or plain(band) for band in sorted(bands)}
+    return state
+
+
+# ---- Today --------------------------------------------------------------------------------------------------------
+
+_ROWS = {}    # a saved replay never changes, so its receipts are hashed once
+
+
+def slim(state):
+    """The state without per-row series, which the page reads one replay at a time. `rows` says whether two replays
+    were graded on identical receipts."""
+    def light(run, asset, x):
+        if 'series' not in x:
+            return x
+        key = run['id'], asset
+        if key not in _ROWS:
+            keys = [(p['target'], p['close'], p['anchor'], *p['published']) for p in x['series']]
+            _ROWS[key] = hashlib.sha256(json.dumps(keys).encode()).hexdigest()[:16]
+        return {**{k: v for k, v in x.items() if k != 'series'}, 'rows': _ROWS[key],
+                'span': [x['series'][0]['target'], x['series'][-1]['target']]}
+    return {**state, 'runs': [{**r, 'assets': {a: light(r, a, x) for a, x in r['assets'].items()}} for r in state['runs']]}
+
+
 
 
 def today(state, ledger, runs_dir, now=None):
@@ -421,7 +547,7 @@ def today(state, ledger, runs_dir, now=None):
         assets = [c['asset'] for c in mine] or sorted(beat.get('assets') or {}) or sorted({a for r in runs for a in r['assets']})
         goal = state['goals'].get(track)
         tests.append({
-            'track': track, 'title': title(state, track), 'asset': assets[0] if assets else None, 'assets': len(assets),
+            'track': track, 'title': title(state, track), 'about': about(state, track), 'asset': assets[0] if assets else None, 'assets': len(assets),
             'horizon': mine[0]['horizon'] if mine else runs[-1]['horizon'] if runs else horizon_of(track),
             'band': t.get('band') or (SUFFIX.sub('', track.split('@')[1]) if '@' in track else None),
             'health': test_health(mine, beat, now, lifecycle.get(track) == 'archived', demo),
@@ -451,43 +577,44 @@ def today(state, ledger, runs_dir, now=None):
     for t in live:
         h, at = t['health'], {'track': t['track'], 'asset': t['asset'], 'horizon': t['horizon']}
         if h['state'] == 'stuck':
-            add('bad', f'Not sealing: {t["title"]}', h['why'], **at)
+            add('bad', f'{t["title"]} is not sealing', h['why'], **at)
         elif h['state'] == 'stopped' and not (t['goal'] and t['goal']['state'] != 'running'):
             seen = max(map(when, filter(None, (h['last_seal'], h['last_seen']))), default=None)
             if not t['goal'] and seen and now - seen > 7 * DAY:
                 old.append(t)
             elif t['goal'] or h['why'] != timer.STOPPED_BY_YOU:
-                add('bad', f'Stopped: {t["title"]}', h['why'], **at)
+                add('bad', f'{t["title"]} stopped', h['why'], **at)
         elif h['quiet']:
             some = ', '.join(h['quiet'][:4]) + ('…' if len(h['quiet']) > 4 else '')
-            add('warn', f'{len(h["quiet"])} of {t["assets"]} assets went quiet: {t["title"]}', some, **at)
+            add('warn', f'{t["title"]}: {len(h["quiet"])} of {t["assets"]} markets went quiet', some, **at)
     for t in live:
         at = {'track': t['track'], 'asset': t['asset'], 'horizon': t['horizon']}
         if t['health']['state'] in ('running', 'closed') and t['freshness'] in ('fading', 'gone'):
-            add('warn', f'{EDGE[t["edge"]["kind"]]} {FRESH[t["freshness"]].upper()}: {t["title"]}',
+            add('warn', f'{EDGE[t["edge"]["kind"]].capitalize()} {FRESH[t["freshness"]]}: {t["title"]}',
                 f'Was proven, now {t["fresh"]}. Two bad weeks can be luck; four rarely are.', **at)
         elif t['health']['state'] in ('running', 'closed') and not t['goal']:
             if t['edge'] and t['edge']['earned']:
-                add('good', f'{EDGE[t["edge"]["kind"]]}: {t["title"]}', f'Earned on {t["days"]} days of sealed forecasts'
-                    + (f', {t["fresh"]}' if t['fresh'] else '') + '. It can fade, so keep it running.', **at)
+                add('good', f'{EDGE[t["edge"]["kind"]].capitalize()}: {t["title"]}', f'Earned on {t["days"]} days of sealed forecasts'
+                    + (f', {t["fresh"]}' if t['fresh'] else '') + '. It can fade, so keep it running.', on_card=True, **at)
             elif t['verdict'] == 'proven':
                 add('warn', f'Ahead, but no edge badge: {t["title"]}', f'Still missing {missing(t["edge"])}.', **at)
             elif t['t'] is not None and t['t'] <= -2:
                 add('warn', f'Losing steadily: {t["title"]}', f'{t["days"]} days, t = {t["t"]:.1f}. Consider pausing it.', **at)
     if old:
         add('warn', f'{len(old)} forward test{"s" * (len(old) > 1)} stopped over a week ago',
-            'Archive the finished ones so real problems stand out.', open='tests')
+            'Archive the finished ones so real problems stand out.', open='tests', archive=[t['track'] for t in old])
     open_ended = [t for t in live if t['health']['state'] in ('running', 'closed') and not t['goal'] and t['verdict'] != 'proven']
     if open_ended:
         add('info', f'{len(open_ended)} running test{" has" if len(open_ended) == 1 else "s have"} no finish line',
             'Decide what counts as a pass before you look at more results.', open='tests')
     tried = set(state['tracks']) | set(beats)
     waiting, seen = [], set()
-    for run in sorted((r for r in state['runs'] if r['status'] == 'active' and r['summary']['pass'] and r['track'] not in tried),
+    for run in sorted((r for r in state['runs'] if r['status'] == 'active' and r['summary']['pass'] and r['track'] not in tried
+                       and not state['names'][r['track']]['forward']),
                       key=lambda r: -r['summary']['vs_band_pct']):
         if run['track'] not in seen:
             seen.add(run['track'])
-            waiting.append({'run': run['id'], 'track': run['track'], 'title': run['note'] or run['model'],
+            waiting.append({'run': run['id'], 'track': run['track'], 'title': run['title'],
                             'asset': next(iter(run['assets'])), 'assets': len(run['assets']), 'horizon': run['horizon'],
                             'band': run.get('band'), 'vs_band_pct': run['summary']['vs_band_pct'],
                             'coverage_pct': run['summary']['coverage_pct'], 'daily': run['summary']['daily'], 'n': run['summary']['n']})
@@ -615,9 +742,9 @@ def brief(state, now_state, limit=40):
         for track, runs in ordered[:limit]:
             run, s = runs[-1], runs[-1]['summary']
             about = idea(state, track)
-            out.append(f'- `{track}` "{line(run["note"] or run["model"], 90)}" on {", ".join(list(run["assets"])[:6])}'
+            out.append(f'- `{track}` "{line(run["title"], 90)}" on {", ".join(list(run["assets"])[:6])}'
                        f'{" and more" if len(run["assets"]) > 6 else ""} {run["horizon"]}H vs {run.get("band") or "baseline"}: '
-                       f'{"REPLAY PASS (edge unknown)" if s["pass"] else "MISS"}, {percent(s["vs_band_pct"])}, '
+                       f'{"passed its replay (edge unknown)" if s["pass"] else "did not pass its replay"}, {percent(s["vs_band_pct"])}, '
                        f'{s["coverage_pct"]:.1f}% inside, {past_days(s["daily"])}, n={s["n"]}'
                        + (f', {len(runs)} replays' if len(runs) > 1 else '') + f'. {why(run)[0].upper()}{why(run)[1:]}.'
                        + (f' Idea: "{about}"' if about else ''))
@@ -645,7 +772,7 @@ def review(state, now_state, run_id):
         raise ValueError('Unknown replay in this workspace')
     s = run['summary']
     test = next((t for t in now_state['tests'] if t['track'] == run['track']), None)
-    out = [f'# Try to break this model: {line(run["note"] or run["model"], 120)}', '',
+    out = [f'# Try to break this model: {line(run["title"], 120)}', '',
            ('You did not build this model. Your job is to find out why its result might not be real. Do not be polite '
             'about it, and do not suggest improvements until you have tried to prove it wrong.'), '',
            f'I will attach `{run["model"]}.py`' + (f' and `{run["model"]}.md`' if idea(state, run['track']) else '')

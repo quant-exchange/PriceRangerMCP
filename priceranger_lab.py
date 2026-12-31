@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import bisect
 import functools
+import gzip
 import hashlib
 import json
 import math
@@ -812,7 +813,8 @@ def verified(path, stamp, size):
 
 
 def inventory(runs, ledger, executions=None):
-    paths = [runs / 'history.jsonl', runs / 'connection.json', runs / 'events.jsonl', ledger / timer.LIFECYCLE]
+    paths = [runs / 'history.jsonl', runs / 'connection.json', runs / 'events.jsonl', runs / workspace.NAMES,
+             ledger / timer.LIFECYCLE]
     paths.extend(sorted((runs / 'notes').glob('*.md')))
     paths.extend(sorted((ledger / workspace.GOALS).glob('*.json')))
     for kind in ('issues', 'settlements', 'trades'):
@@ -853,7 +855,7 @@ def snapshot(runs, ledger, files, demo=False, executions=None):
         if placed is not None and placed[0] == (stamp, size, ledger):
             shelves[placed[1]][placed[2]] = placed[3]
             continue
-        if path == ledger / timer.LIFECYCLE or path.parent.name == seal_timestamps.FOLDER:
+        if path in (ledger / timer.LIFECYCLE, runs / workspace.NAMES) or path.parent.name == seal_timestamps.FOLDER:
             continue
         try:
             if path.parent == ledger / workspace.GOALS:
@@ -1022,7 +1024,12 @@ def snapshot(runs, ledger, files, demo=False, executions=None):
         state['executions'] = lab_execution.reconcile(
             executions, seals, pnl_proof, lambda t, days: verdict(t, days, bar(max(days, workspace.EDGE_DAYS))))
         state['errors'].extend(state['executions']['errors'])
-    return state
+    try:
+        book = workspace.names(runs)
+    except (OSError, ValueError) as err:
+        state['errors'].append(str(err))
+        book = {}
+    return workspace.identify(state, book)
 
 
 def fingerprint(runs, ledger, executions=None):
@@ -1033,7 +1040,8 @@ def fingerprint(runs, ledger, executions=None):
         marks.append((str(runs / 'notes'), (runs / 'notes').stat().st_mtime_ns))
     except OSError:
         pass  # No notes directory yet: nothing to fingerprint.
-    for path in (runs / 'history.jsonl', runs / 'connection.json', runs / 'events.jsonl', ledger / timer.LIFECYCLE):
+    for path in (runs / 'history.jsonl', runs / 'connection.json', runs / 'events.jsonl', runs / workspace.NAMES,
+                 ledger / timer.LIFECYCLE):
         try:
             st = path.stat()
             marks.append((str(path), st.st_mtime_ns, st.st_size))
@@ -1064,6 +1072,7 @@ def dashboard_state(state):
     state['clocks'] = [c for c in state['clocks'] if c['model'] not in deleted]
     state['tracks'] = {k: v for k, v in state['tracks'].items() if k not in deleted}
     state['goals'] = {k: v for k, v in state['goals'].items() if k not in deleted}
+    state['names'] = {k: v for k, v in state['names'].items() if k not in deleted}
     visible = set(state['tracks']) | {r['track'] for r in state['runs']}
     for version in {workspace.version_of(k) for k in deleted} - {workspace.version_of(k) for k in visible}:
         state['notes'].pop(version, None)
@@ -1077,9 +1086,10 @@ class Feed:
 
     def __init__(self, runs, ledger, demo, executions=None):
         self.runs, self.ledger, self.demo, self.executions = runs, ledger, demo, executions
-        self.revision, self.files, self.body = 0, None, json.dumps({'loading': 'Verifying sealed files'}).encode()
+        self.revision, self.files, self.body = 0, None, json.dumps({'loading': 'Checking every sealed forecast'}).encode()
+        self.packed = None   # the same body, gzipped: a Lab opened over a remote editor's tunnel loads far faster
         self.changed = threading.Condition()
-        self.light = None    # the state without per-row series, for Today and the text written for an AI
+        self.light = None    # the state without per-row series: the page reads those one replay at a time
         self.marks, self.swept, self.date = None, 0.0, None
         self.took = 0.0      # seconds the last rebuild needed
 
@@ -1096,12 +1106,13 @@ class Feed:
         today = timer.utc_now().date()    # a day can end, or a finish line run out, without any file changing
         if (files, today) != (self.files, self.date):
             state = snapshot(self.runs, self.ledger, files, self.demo, self.executions)
-            state = dashboard_state(state)
+            state = workspace.slim(dashboard_state(state))
             body = json.dumps(state, allow_nan=False).encode()
-            self.light, self.files, self.date = workspace.slim(state), files, today
+            self.light, self.files, self.date = state, files, today
             if self.body != body:
+                packed = gzip.compress(body, 5)
                 with self.changed:
-                    self.body = body
+                    self.body, self.packed = body, packed
                     self.revision += 1
                     self.changed.notify_all()
             self.took = time.monotonic() - started
@@ -1159,8 +1170,10 @@ def serve(args, demo=False):
         def log_request(self, *args):
             pass  # The private, per-launch URL must not go into access logs.
 
-        def headers_for(self, mime, size=None):
+        def headers_for(self, mime, size=None, encoding=None):
             self.send_response(200)
+            if encoding:
+                self.send_header('Content-Encoding', encoding)
             self.send_header('Content-Type', mime)
             self.send_header('Cache-Control', 'no-store')
             self.send_header('Referrer-Policy', 'no-referrer')
@@ -1197,8 +1210,10 @@ def serve(args, demo=False):
                 elif data.get('action') in ('archive', 'restore', 'delete') and set(data) in (
                         {'action', 'confirm', 'run'}, {'action', 'confirm', 'track'}):
                     result = manage(args, data['action'], run_id=data.get('run'), track=data.get('track'), confirm=True)
+                elif data.get('action') == 'name' and set(data) == {'action', 'confirm', 'model', 'name'}:
+                    result = rename(args, data['model'], data['name'])
                 else:
-                    raise ValueError('Confirm one replay, track or finish line action')
+                    raise ValueError('Confirm one replay, track, name or finish line action')
             except (ValueError, TypeError, KeyError, OSError) as err:
                 self.refuse(err)
                 return
@@ -1218,6 +1233,11 @@ def serve(args, demo=False):
             """Small answers computed on request, so a clock or a comparison never resends the whole evidence."""
             if feed.light is None:
                 raise ValueError('Still verifying sealed files')
+            if name == 'rows':
+                run, asset = query.get('run'), query.get('asset')
+                if not any(r['id'] == run and asset in r['assets'] for r in feed.light['runs']):
+                    raise ValueError('Unknown replay in this workspace')
+                return workspace.load_runs(args.runs_dir, {run})[run]['assets'][asset]['series']
             now_state = workspace.today(feed.light, args.ledger_dir, args.runs_dir)
             if name == 'today':
                 return now_state
@@ -1236,7 +1256,7 @@ def serve(args, demo=False):
                 self.send_error(403)
                 return
             path, _, query = self.path.partition('?')
-            if path in (base + 'today', base + 'brief', base + 'review', base + 'compare'):
+            if path in (base + 'today', base + 'brief', base + 'review', base + 'compare', base + 'rows'):
                 try:
                     body = json.dumps(self.view(path[len(base):], dict(urllib.parse.parse_qsl(query))), allow_nan=False).encode()
                 except (ValueError, TypeError, KeyError, OSError) as err:
@@ -1262,8 +1282,12 @@ def serve(args, demo=False):
                         revision = current
                 except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                     return
-            mime, body = assets.get(self.path, ('application/json', feed.body))
-            self.headers_for(mime, len(body))
+            with feed.changed:
+                mime, body, packed = *assets.get(self.path, ('application/json', feed.body)), feed.packed
+            if self.path != base + 'state' or 'gzip' not in self.headers.get('Accept-Encoding', ''):
+                packed = None
+            body = packed or body
+            self.headers_for(mime, len(body), 'gzip' if packed else None)
             self.wfile.write(body)
 
     stop = threading.Event()
@@ -1277,7 +1301,7 @@ def serve(args, demo=False):
                 # Fail visibly instead of displaying stale evidence as if verification succeeded.
                 with feed.changed:
                     feed.body = json.dumps({'error': f'Unable to read Lab files: {err}'}).encode()
-                    feed.files = None
+                    feed.files = feed.packed = None
                     feed.revision += 1
                     feed.changed.notify_all()
             full = False
@@ -1455,6 +1479,20 @@ def goal(args, track, days, improvement, measure, confirm=False):
     return {**result, 'confirmed': True}
 
 
+def rename(args, model, text, about=None, forward=None):
+    """Give a model a plain name on the page. Its file, replays and seals keep theirs."""
+    if not isinstance(text, str):
+        raise ValueError('A name must be text')
+    known = {workspace.model_of(track) for track in workspace_index(args)[1]}
+    if model not in known:
+        raise ValueError('Unknown model in this workspace. Run eval on it first, or use manage list')
+    if forward and forward not in workspace_index(args)[1]:
+        raise ValueError('Unknown track in this workspace. Use manage list')
+    old = workspace.names(args.runs_dir).get(model, {})
+    saved = workspace.rename(args.runs_dir, model, text, about or old.get('about'), forward or old.get('forward'))
+    return {'model': model, 'name': saved.get('name') or workspace.plain(model), **{k: v for k, v in saved.items() if k != 'name'}}
+
+
 def assist(args):
     """brief, today, review, compare and goal list: the workspace as text for a person or their AI."""
     full = load_state(args)
@@ -1502,7 +1540,7 @@ def main(argv=None):
     restoring.add_argument('backup', type=Path)
     restoring.add_argument('--to', type=Path, required=True, help='A new or empty folder')
     for name in ('serve', 'connect', 'eval', 'forward', 'settle', 'note', 'notes', 'proof', 'exec', 'alpaca', 'manage',
-                 'today', 'brief', 'review', 'compare', 'goal', 'backup'):
+                 'today', 'brief', 'review', 'compare', 'goal', 'backup', 'name'):
         p = commands.add_parser(name)
         p.add_argument('--runs-dir', type=Path, default=Path('lab_runs'))
         if name not in ('connect', 'note', 'notes'):
@@ -1532,6 +1570,11 @@ def main(argv=None):
                            help='Smallest pass: %% better score, or bps a trade after costs with --measure trades')
             p.add_argument('--measure', choices=('forecast', 'trades'), default='forecast')
             p.add_argument('--yes', action='store_true', help='Set it (otherwise preview only)')
+        if name == 'name':
+            p.add_argument('model', help='The model file name without .py, for example my_model')
+            p.add_argument('text', help='What to call it on the page ("" goes back to the automatic name)')
+            p.add_argument('--about', help='One plain sentence on what it does')
+            p.add_argument('--forward', metavar='TRACK', help='The forward test this model became, when that runs under another name')
         if name == 'backup':
             p.add_argument('--to', type=Path, default=Path('backups'), help='Folder for the zip, ideally on another device')
             p.add_argument('--models', type=Path, nargs='+', default=[Path('.')], help='Folders holding your model .py and .md files')
@@ -1636,6 +1679,11 @@ def main(argv=None):
             else:
                 assist(args)
         except (ValueError, TypeError, KeyError, OSError, zipfile.BadZipFile) as err:
+            return cli.error(str(err))
+    elif args.command == 'name':
+        try:
+            print(json.dumps(rename(args, args.model, args.text, args.about, args.forward)))
+        except (ValueError, OSError) as err:
             return cli.error(str(err))
     elif args.command == 'manage':
         try:

@@ -61,17 +61,17 @@ It prints a private URL and opens a browser. Then explain what they are looking 
 
 - **The benchmark.** A 90% range aims to contain about 9 of 10 future closing prices. It does
   not predict direction or promise that prices stay inside for the whole interval.
-- **The model's range.** Choose **4 hours → Models**. Compare Recent volatility and Regime quantiles
-  against Baseline in **02 / Iterations**. Use **Next miss** below the chart to explain how far
+- **The model's range.** Choose **4 hours**, then compare Recent volatility and Regime quantiles
+  under **Models**. Use **Earlier miss** below the chart to explain how far
   the close fell outside the range using the numbers, not color alone.
-- **The scores.** Compare coverage (the share of closes inside) and interval score (width plus
-  a penalty for misses, lower is better). Explain why a tighter range can lose.
-- **Costs.** Open **Planner** (section 06), raise RT cost from 2 to 10 basis points. Compare the break-even
-  win rates and explain why the forecast score did not change. This is a simulation.
+- **The scores.** Compare how many closes landed inside and the score (width plus a penalty for
+  misses, shown as better or worse than the band). Explain why a tighter range can lose.
+- **Costs.** Open **Planner** and raise the round-trip cost from 2 to 10 basis points. Compare **Must win**
+  before and after, and explain why the forecast score did not change. This is a simulation.
 - **The attempt count.** Every experiment is counted, because twenty attempts will produce one that
   looks good by luck.
 
-- **What needs you.** Show the **Today** panel, then **Copy AI brief**. Explain that pasting it into a new
+- **What is running.** Show **Running now** and **Needs a look**, then **Copy AI brief**. Explain that pasting it into a new
   chat tells the assistant what already failed.
 - **The finish line.** Under **Forward test**, show how a pass is defined before the results arrive.
 

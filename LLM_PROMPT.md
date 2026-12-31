@@ -14,6 +14,8 @@ already tried, how each idea failed, what is running and how high the bar is. Th
 
 - Do not repeat a failed idea unless you can say what is different this time.
 - Record the hypothesis with `note` before you test it: the next session reads those notes.
+- Give each new model a name a person would use: a short `eval --note`, or
+  `name my_model "Plain name" --about "One plain sentence on what it does"`. No paths, dates or codes in it.
 - Before a forward test, agree a finish line with me and set it with `goal set --track TRACK --days N --yes`.
   Never set, change or work around one without asking. It locks with the first forecast sealed after it.
 - Use `compare REPLAY_A REPLAY_B` to compare two versions. It scores only the hours both forecast.
@@ -148,7 +150,7 @@ Return positive finite bounds with `lo < live_anchor < hi`. Model scripts are or
 local Python**, not sandboxed plugins. Do not fetch future data, read another model's outcomes, or
 send your code, token, or prices anywhere. Use an isolated environment for unfamiliar code.
 
-For a new model, declare its Iterations badge with a module-level `MODEL_FAMILY`, e.g.
+For a new model, declare its badge with a module-level `MODEL_FAMILY`, e.g.
 `MODEL_FAMILY = "neural"`. Choose `tree`, `neural`, `quantum` (simulation), `quantum_hybrid`,
 `ml`, `statistical`, `rules`, `ensemble` or `custom`. Do not edit a sealed model just to label it.
 
@@ -235,7 +237,7 @@ A model may also return a trading rule beside its band, which the Lab seals and 
   tracks are separate from Lab replays. Restart older watchers with updated code to honor pauses.
   Each settlement and trade must pass its own checksum and link to a verified issue. 4H score
   totals exclude overlapping targets; trade totals exclude overlapping fills. Keep the runner going to build a prospective record.
-- **Strategy & limit-order planner:** Section 05 of the Lab UI juxtaposes a buy/sell ROI % goal,
+- **Limit-order planner:** **Planner** in the Lab sets a profit target,
   passive limit entry offset, stop-out rule, round-trip fee, and max drawdown budget directly
   against the active model's 90% range and replay receipts. It computes breakeven win rate,
   5-stop survival position sizing, and explicit cancel/replace rules for resting exchange limit
