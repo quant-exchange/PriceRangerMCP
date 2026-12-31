@@ -223,6 +223,22 @@ class ModelLabTests(unittest.TestCase):
                 predictions[name] = replay['candidate']
         self.assertNotEqual(predictions['lab_qiskit'], predictions['lab_qiskit_hybrid'])
 
+    def test_a_kept_url_key_survives_a_restart_and_an_unsafe_one_is_refused(self):
+        self.assertNotEqual(lab.url_key(None), lab.url_key(None))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'key'
+            first = lab.url_key(path)
+            self.assertEqual((lab.url_key(path), len(first)), (first, 32))
+            if os.name != 'nt':
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                path.chmod(0o644)
+                with self.assertRaisesRegex(ValueError, 'other users'):
+                    lab.url_key(path)
+                path.chmod(0o600)
+            path.write_text('../short')
+            with self.assertRaisesRegex(ValueError, 'does not hold'):
+                lab.url_key(path)
+
     def test_header_wordmark_is_served_locally_under_the_private_url(self):
         class Logo(HTMLParser):
             src = None

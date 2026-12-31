@@ -179,7 +179,8 @@ your user id differs.
 - **Serving the dashboard to another machine:** `serve` accepts `--allow-hosts nas.local,192.168.1.230`
   to widen the `Host` check that otherwise refuses everything but loopback. Names match
   case-insensitively, and an IPv6 address goes in brackets, as a browser sends it (`[fd00::5]`). The
-  check is never disabled. Anyone with the private URL can manage this workspace by default.
+  check is never disabled. Anyone with the private URL can manage this workspace by default. It is new on every start; to
+  keep one bookmark working, add `--url-key FILE`, and delete that file whenever you want a new URL.
   Use `serve --read-only` for a viewer and only name hosts on a network you control.
   Publishing the port is the other half. Compose and the README publish `127.0.0.1:8765` only, which
   no other machine can reach, so a container also needs `ports: ["8765:8765"]` in `docker-compose.yml`

@@ -1118,6 +1118,23 @@ def request_host(value):
     return host.split(':')[0]
 
 
+def url_key(path):
+    """The secret in the dashboard's URL: a new one, or the one kept in `path` so a bookmark survives a restart."""
+    if path is None:
+        return secrets.token_urlsafe(24)
+    try:
+        with os.fdopen(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), 'w') as handle:
+            handle.write(secrets.token_urlsafe(24))
+    except FileExistsError:
+        pass
+    key = path.read_text(encoding='utf-8').strip()
+    if not re.fullmatch(r'[A-Za-z0-9_-]{32,64}', key):
+        raise ValueError(f'{path} does not hold a URL key; delete it to get a new one')
+    if os.name != 'nt' and path.stat().st_mode & 0o077:
+        raise ValueError(f'{path} can be read by other users; run chmod 600 on it')
+    return key
+
+
 def serve(args, demo=False):
     feed = Feed(args.runs_dir, args.ledger_dir, demo, getattr(args, 'exec_dir', None))
     # Loopback only by default. The Host check exists to stop a rebinding attack from a web page
@@ -1126,7 +1143,7 @@ def serve(args, demo=False):
     # a request for `nas.local`.
     allowed_hosts = {'127.0.0.1', 'localhost'} | {
         h.strip().lower() for h in str(getattr(args, 'allow_hosts', '') or '').split(',') if h.strip()}
-    key = secrets.token_urlsafe(24)
+    key = url_key(getattr(args, 'url_key', None))
     base = f'/{key}/'
     read_only = getattr(args, 'read_only', False)
     wordmark = 'pricerangerai-wordmark.png'
@@ -1536,6 +1553,9 @@ def main(argv=None):
         if name == 'serve':
             p.add_argument('--read-only', action='store_true', help='Disable dashboard workspace changes')
             p.add_argument('--port', type=int, default=8765)
+            p.add_argument('--url-key', type=Path, metavar='FILE',
+                           help='Keep the same private URL across restarts: its key is kept in FILE, made on first use. '
+                                'Delete the file for a new URL (default: a new URL on every start)')
             p.add_argument('--demo', action='store_true', help='Offline synthetic workspace (ignores both directory flags)')
             p.add_argument('--qiskit', action='store_true', help='With --demo, compare local circuit and hybrid forecasts')
             p.add_argument('--open', action='store_true', help='Open the local browser')
