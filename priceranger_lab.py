@@ -760,8 +760,14 @@ def execution(args):
 
 def alpaca(args):
     """Read an Alpaca account's finished orders (GET only) and reconcile them like any other bot's reports."""
+    seals = None
+    if args.track:
+        issues = args.ledger_dir / args.track / 'issues'
+        if args.track not in {p.name for p in args.ledger_dir.glob('*')} or not issues.is_dir():
+            raise ValueError(f'no sealed forecasts for track {args.track!r} under {args.ledger_dir}')
+        seals = {json.loads(p.read_text())['sha256'] for p in issues.glob('*/*.json')}
     result = lab_alpaca.sync(args.exec_dir, args.bot, args.account, args.days, args.crypto_fee_bps,
-                             fees_only=args.fees_only)
+                             fees_only=args.fees_only, seals=seals)
     if args.fees_only:
         print(json.dumps(result))
         return 0
@@ -1483,7 +1489,7 @@ def main(argv=None):
                  'today', 'brief', 'review', 'compare', 'goal', 'backup'):
         p = commands.add_parser(name)
         p.add_argument('--runs-dir', type=Path, default=Path('lab_runs'))
-        if name not in ('connect', 'note', 'notes', 'alpaca'):
+        if name not in ('connect', 'note', 'notes'):
             p.add_argument('--ledger-dir', type=Path, default=Path('forward_ledger'))
         if name == 'manage':
             p.add_argument('action', choices=('list', 'archive', 'restore', 'delete'))
@@ -1523,6 +1529,7 @@ def main(argv=None):
             p.add_argument('--account', choices=('paper', 'live'),
                            help='Default: paper, unless ALPACA_PAPER_TRADE=false')
             p.add_argument('--days', type=int, default=7, help='Look back this many days for finished orders')
+            p.add_argument('--track', help="Only orders that act on this track's seals. Use it when bots share an account")
             p.add_argument('--fees-only', action='store_true',
                            help='Backfill broker activities without ingesting orders or changing the execution ledger')
             p.add_argument('--crypto-fee-bps', type=float,

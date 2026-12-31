@@ -341,6 +341,29 @@ class AlpacaAdapterTests(unittest.TestCase):
                 alpaca_order('r1', 'buy', 0, None, status='rejected', qty=1, symbol='ETH/USD'),
                 alpaca_order('o1', 'buy', 1, 5.0, symbol='SPY250117C00500000', asset_class='us_option')]
 
+    def test_bots_that_share_an_account_report_only_the_orders_on_their_own_track(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, ledger = Path(tmp) / 'executions', Path(tmp) / 'ledger'
+            for track, seal in (('mine@band', SEAL), ('other', 'b' * 64)):
+                path = ledger / track / 'issues' / 'BTC' / '20261212T14.json'
+                path.parent.mkdir(parents=True)
+                path.write_text(json.dumps({'sha256': seal}))
+            real = lab_alpaca.sync
+
+            def sync(bot, *extra):
+                fake = FakeAlpaca(self.orders())
+                with patch.object(lab_alpaca, 'sync', lambda *a, **k: real(*a, **k, env=self.ENV, opener=fake, now=NOW)), \
+                        contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    code = lab.main(['alpaca', '--bot', bot, '--exec-dir', str(root), '--ledger-dir', str(ledger),
+                                     '--runs-dir', str(Path(tmp) / 'runs'), *extra])
+                events, _ = ex.read_ledger(root / bot / 'ledger.jsonl')
+                return code, {e['order_id'] for e in events if e['type'] == 'order'}
+            self.assertEqual(sync('a', '--track', 'mine@band'), (0, {'p1', 'tp1', 'sl1'}), 'its entry and both legs')
+            self.assertEqual(sync('b', '--track', 'other'), (0, set()))
+            self.assertIn('u1', sync('c')[1], 'without --track the whole account, as before')
+            for wrong in ('nobody', '../ledger/other'):
+                self.assertNotEqual(sync('d', '--track', wrong)[0], 0)
+
     def test_sync_only_reads_links_seals_and_is_idempotent(self):
         with tempfile.TemporaryDirectory() as tmp:
             fake = FakeAlpaca(self.orders())

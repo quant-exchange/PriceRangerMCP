@@ -225,8 +225,9 @@ def activities(base, since, auth, opener):
 
 
 def sync(root, bot, account=None, days=7, crypto_fee_bps=None, env=None, opener=urllib.request.urlopen, now=None,
-         fees_only=False):
-    """Read the account's finished orders from the last `days` and ingest them under `bot`."""
+         fees_only=False, seals=None):
+    """Read the account's finished orders from the last `days` and ingest them under `bot`. With `seals`, only orders
+    that name one of them (and their legs): bots that share an account must not report each other's trades."""
     account = account or default_account(env)
     if account not in URLS:
         raise ValueError('account must be paper or live')
@@ -256,6 +257,8 @@ def sync(root, bot, account=None, days=7, crypto_fee_bps=None, env=None, opener=
     orders = [o for o in closed_orders(URLS[account], since, auth, opener)
               if o.get('asset_class') in CLASSES]
     roles = assign(orders, state)
+    if seals is not None:
+        orders = [o for o in orders if roles[o['id']][2] in seals]
     ordered = sorted(orders, key=lambda o: (o['created_at'], o['id']))
     events = [e for o in ordered for e in events_for(o, bot, account, *roles[o['id']], crypto_fee_bps)]
     # Orders first, then what happened to them in time order, so a fill never arrives before its order.
