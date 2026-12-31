@@ -744,6 +744,7 @@ slippage and fees. Model Lab reconciles the two trade by trade, so the intellige
 
 ```bash
 python priceranger_lab.py alpaca --bot my-alpaca-paper                      # paper by default; --account live for live
+python priceranger_lab.py alpaca --bot my-alpaca-paper --track MODEL@BAND     # two bots on one account: only this one's orders
 python priceranger_lab.py alpaca --bot my-alpaca-paper --fees-only --days 30  # backfill activities only
 python priceranger_lab.py exec report                                       # the reconciliation as JSON (also in the dashboard)
 ```
